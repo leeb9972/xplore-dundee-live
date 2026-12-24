@@ -20,6 +20,11 @@ It needs a host that runs Node, because browsers can't read the bus feed directl
 On [Render](https://render.com), choose New, then Blueprint, and pick this repository: `render.yaml` has the settings.
 Elsewhere, start it with `node server.mjs` and set `HOST` to `0.0.0.0`. It uses the host's `PORT`, and `/healthz` answers health checks.
 
+xploredundee.com may refuse requests from hosting companies: Render gets a 403. A home connection worked, using Docker and Tailscale Funnel:
+
+    docker compose up -d --build
+    tailscale funnel --bg --https=8443 http://127.0.0.1:4174
+
 All visitors share one copy of the data, so the bus site is asked for positions at most every 8 seconds, and for at most 60 stop pages a minute.
 
 Base map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap.

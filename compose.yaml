@@ -1,0 +1,16 @@
+# The map only listens on the host itself. Tailscale Funnel gives it a public address.
+name: xplore-dundee-live
+services:
+  map:
+    build: .
+    image: xplore-dundee-live:local
+    pull_policy: build
+    container_name: xplore-dundee-live
+    restart: unless-stopped
+    init: true
+    ports: ["127.0.0.1:4174:4174"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
