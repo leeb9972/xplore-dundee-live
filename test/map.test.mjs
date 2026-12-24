@@ -55,3 +55,25 @@ test("expected times count as live", () => {
   const row = (x) => `<tr> <td class="nowrap"><a href="#">64</a></td> <td>St Andrews</td> <td><a>20:42</a></td>${x} </tr>`;
   assert.deepEqual(parseTimes(`<table><tr><th></th></tr>${row("")}${row("<td>20:45</td>")}</table>`), [{ line: "64", to: "St Andrews", due: "20:42", live: false }, { line: "64", to: "St Andrews", due: "20:45", live: true }]);
 });
+import { Tracker, local, parsePlaces, parseSchedule, timetable, track } from "../trains.mjs";
+const CORPUS = [["DUNDETB", "DEE", "03054"], ["BRFYFRY", "BYF", "03041"], ["ARBROTH", "ARB", "03023"], ["ABRDEEN", "ABD", "02050"], ["DNDEJN", "", "03053"]].map(([TIPLOC, a, STANOX]) => ({ TIPLOC, "3ALPHA": a || " ", STANOX, NLCDESC: TIPLOC }));
+const places = parsePlaces(CORPUS), stopAt = (tiploc_code, arrival, departure, pub = true) => ({ tiploc_code, arrival, departure, pass: null, public_arrival: pub ? arrival : null, public_departure: pub ? departure : null });
+const plan1 = (o = {}, cat = "OO") => parseSchedule(JSON.stringify({ JsonScheduleV1: { CIF_train_uid: "A1", CIF_stp_indicator: "P", schedule_start_date: "2026-12-01", schedule_end_date: "2027-05-01", schedule_days_runs: "1111111", schedule_segment: { signalling_id: "1A23", CIF_train_category: cat, schedule_location: [stopAt("DUNDETB", null, "2000"), stopAt("BRFYFRY", "2005", "2006"), stopAt("ARBROTH", "2020", "2021"), stopAt("ABRDEEN", "2110", null)] }, ...o } }), places, new Set(["DEE", "BYF", "ARB"]));
+const at = (t) => Date.parse(`2026-12-24T${t}Z`), move = (stanox, type, planned, actual, next) => ({ header: { msg_type: "0003" }, body: { train_id: "031A23M424", loc_stanox: stanox, event_type: type, planned_timestamp: String(at(planned)), actual_timestamp: String(at(actual)), next_report_stanox: next } });
+const tracker = (list) => { const t = new Tracker(areaOf); t.table = timetable(list); return t; };
+test("a train glides along the track, and waits at the next place it must report from", () => {
+  const t = tracker([{ ...plan1(), op: "ScotRail" }]);
+  t.report(move("03054", "DEPARTURE", "20:00:00", "20:03:00", "03041"), at("20:03:05"));
+  const [a] = t.list(at("20:04:00")), [b] = t.list(at("20:06:00")), [c] = t.list(at("20:12:00"));
+  assert.deepEqual([a.line, a.to, a.op, a.late, a.next.due], ["20:00", "Aberdeen", "ScotRail", 180, "20:08"]);
+  assert.ok(b.at[0] > a.at[0]); assert.match(a.where, /^Between Dundee and Broughty Ferry$/);
+  assert.match(c.where, /Broughty Ferry$/); assert.equal(c.late, 420); // no report yet, so it is at least 7 minutes late
+});
+test("cancelled trains, cancelled dates and empty trains are not shown", () => {
+  const go = move("03054", "DEPARTURE", "20:00:00", "20:00:00", "03041"), off = { ...plan1({ CIF_stp_indicator: "C", schedule_segment: {} }) };
+  assert.equal(tracker([plan1(), off]).match(go.body, 0, local(at("20:00:00"))), null);
+  assert.equal(plan1({}, "EE").calls, undefined);
+  const t = tracker([plan1()]); t.report(go, at("20:00:05")); assert.equal(t.list(at("20:01:00")).length, 1);
+  t.report({ header: { msg_type: "0002" }, body: { train_id: "031A23M424" } }, at("20:01:00")); assert.equal(t.list(at("20:01:05")).length, 0);
+});
+test("track between stations is about as long as the real railway", () => { for (const [a, b, km] of [["DEE", "ARB", 27], ["LEU", "DEE", 13], ["INK", "KDY", 20]]) assert.ok(Math.abs(track(a, b).at.at(-1) / 1000 - km) < 2, a + b); });

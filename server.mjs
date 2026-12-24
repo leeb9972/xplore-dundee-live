@@ -1,6 +1,7 @@
-// Live map of buses in Dundee, Fife and Angus: node server.mjs, then open http://localhost:4174
+// Live map of buses and trains in Dundee, Fife and Angus: node server.mjs, then open http://localhost:4174
 // Reads xploredundee.com (Xplore) and bustimes.org (everyone else) on the map's behalf.
-// Everything is cached and shared between viewers, and nothing is fetched while nobody is watching.
+// Bus data is cached and shared between viewers, and none is fetched while nobody is watching.
+// Trains are optional: they need NR_LOGIN, a file with a Network Rail data feeds email and password on two lines.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
@@ -9,6 +10,7 @@ import { gzip } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { areaOf } from "./areas.mjs";
 import { parseAlerts, parseAround, parseBuses, parseDepartures, parseLines, parseService, parseShapes, parseStops, parseTimes } from "./parse.mjs";
+import { startTrains } from "./trains.mjs";
 
 const SITE = "https://www.xploredundee.com", OTHERS = "https://bustimes.org", PORT = +process.env.PORT || 4174, HOST = process.env.HOST || "127.0.0.1";
 const S = 1000, MIN = 60 * S, HOUR = 60 * MIN;
@@ -63,11 +65,14 @@ const route = async (id) => {
   });
 };
 
+const trains = startTrains(process.env.NR_LOGIN, areaOf);
+
 async function api(path) {
   const [, , what, id] = path.split("/");
   if (what === "lines") return lines();
   if (what === "buses") return buses();
   if (what === "around") return around();
+  if (what === "trains") { const t = trains.read(); return { value: t.data, at: Date.now() - t.age, error: t.error }; }
   if (what === "service" && known.has(id)) return cached("service " + id, 24 * HOUR, async () => parseService(await read(`/services/${id}.json`, "json", OTHERS)));
   if (what === "times" && /^\d{3,4}[0-9A-Z]{3,10}$/.test(id ?? "")) return cached("times " + id, 30 * S, async () => { allowStop(); return parseTimes(await read(`/stops/${id}/departures`, "text", OTHERS)); });
   if (what === "alerts") return cached("alerts", 10 * MIN, async () => parseAlerts(await read("/service-updates")));
@@ -96,4 +101,4 @@ createServer(async (q, r) => {
   let body;
   try { body = await readFile(file); } catch { return send(404, "text/plain", "Not found"); }
   return send(200, TYPES[extname(file)] ?? "application/octet-stream", body, { "cache-control": /[\\/](vendor|fonts)[\\/]/.test(file) ? "public, max-age=86400" : "no-cache" });
-}).listen(PORT, HOST, () => console.log(`Live bus map: http://localhost:${PORT}`));
+}).listen(PORT, HOST, () => console.log(`Live map: http://localhost:${PORT}`));

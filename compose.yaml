@@ -10,6 +10,10 @@ services:
     init: true
     ports: ["127.0.0.1:4174:4174"]
     read_only: true
+    # Trains are optional. Put NR_LOGIN_FILE=/path/to/login in .env to turn them on.
+    environment: { NR_LOGIN: /run/network-rail-login }
+    volumes:
+      - { type: bind, source: "${NR_LOGIN_FILE:-/dev/null}", target: /run/network-rail-login, read_only: true, bind: { create_host_path: false } }
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m

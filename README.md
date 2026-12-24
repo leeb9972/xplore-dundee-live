@@ -1,6 +1,6 @@
-# Live buses in Dundee, Fife and Angus
+# Live buses and trains in Dundee, Fife and Angus
 
-Buses on a map, moving along their routes. No API key and nothing to install beyond Node 22 or newer.
+Buses and trains on a map, moving along their routes. No API key and nothing to install beyond Node 22 or newer.
 
     node server.mjs
 
@@ -13,6 +13,7 @@ To open it from other devices on your network, set the environment variable `HOS
 - **Departures** (zoom in and click a stop) and **service updates** for Xplore are read from its site. Other stops use bustimes.org.
 - Xplore's feed doesn't say whether a bus is early or late, so the map doesn't either.
 - Not every bus sends its position, so a missing bus may still be running.
+- Trains have no public GPS positions, so theirs are estimates (see below). Freight, empty trains, rail replacement buses and trains added at short notice are not shown.
 
 This is unofficial. The feed is undocumented, so a change to xploredundee.com can break it: `parse.mjs` is the place to fix that.
 
@@ -32,3 +33,16 @@ All visitors share one copy of the data, so the bus site is asked for positions 
 Base map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap.
 
 Area outlines (`areas.json`): Office for National Statistics, licensed under the Open Government Licence v3.0. Contains OS data © Crown copyright and database right 2024.
+
+## Trains
+
+Trains are optional. They need a free [Network Rail data feeds](https://publicdatafeeds.networkrail.co.uk/ntrod/create-account) account.
+
+1. Save its email and password on two lines in a file that only you can read, outside this folder. Use a password you use nowhere else: the feed's connection is not encrypted.
+2. Point `NR_LOGIN` at the file. With Docker Compose, put `NR_LOGIN_FILE=/path/to/the/file` in `.env` instead. The container runs as user 1000, which must be able to read it.
+
+The feed reports when a train passes certain points and how late it is. The day's timetable (ScotRail, LNER, CrossCountry and Caledonian Sleeper) says where it goes next. The map moves the train along the track between the two, and holds it if the next report is overdue. After a restart, each train appears once it next reports.
+
+Unlike the bus feeds, the train feed stays connected when nobody is watching, because it only sends changes.
+
+Contains Network Rail data: contains public sector information licensed under the Open Government Licence v3.0. This project is not official and is not endorsed by Network Rail. The track (`railway.json`) is © OpenStreetMap contributors, under the Open Database Licence, with one station position from NaPTAN (Open Government Licence). `tools/build-railway.mjs` rebuilds it.

@@ -4,12 +4,14 @@ import { along, measure, metres, plan } from "./motion.js";
 const POLL = 10_000, DROP = 90_000, JUMP = 2500, XPLORE = "Xplore Dundee";
 const AREAS = { dundee: ["Dundee", [[-3.075, 56.448], [-2.845, 56.51]]], fife: ["Fife", [[-3.72, 56.02], [-2.58, 56.44]]], angus: ["Angus", [[-3.2, 56.46], [-2.42, 56.8]]] };
 const OPS = { Stagecoach: "#003f87", Ember: "#c4341c", FlixBus: "#3f7d00", Megabus: "#1b2f8a", Lothian: "#7a1630", "East Coast Buses": "#0b6b4f", "Other operators": "#4a4a4a" };
+const TRAIN = "<svg viewBox='0 0 24 24' fill='currentColor' aria-hidden='true'><path fill-rule='evenodd' d='M12 2C7.5 2 5 3 5 6v9.5A3.5 3.5 0 0 0 8.5 19L6.500 21.500h2.300L10.800 19h2.400l2 2.500h2.300L15.500 19a3.500 3.500 0 0 0 3.500-3.500V6c0-3-2.500-4-7-4ZM7 7h10v4H7V7Zm1.500 7a1.400 1.400 0 1 1 0 2.800 1.400 1.400 0 0 1 0-2.800Zm7 0a1.400 1.400 0 1 1 0 2.800 1.400 1.400 0 0 1 0-2.800Z'/></svg>";
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const buses = new Map(), routes = new Map(), lines = new Map();
 // The two feeds are kept apart, so one can fail while the other carries on.
-const feeds = { xplore: { path: "buses", good: 0, bad: false }, others: { path: "around", good: 0, bad: false } };
+const feeds = { xplore: { path: "buses", good: 0, bad: false }, others: { path: "around", good: 0, bad: false }, trains: { path: "trains", good: 0, bad: false } };
+const FEEDS = { xplore: "Xplore Dundee buses", others: "other companies’ buses", trains: "trains" };
 let area = "dundee", chosen = null, bus = null, stop = null, follow = false;
 try { const a = localStorage.getItem("area"); if (AREAS[a]) area = a; } catch {}
 
@@ -21,6 +23,7 @@ async function get(path) {
 // Two different lines can share a number (there is a 6 in more than one town), so each has its own key.
 // On Xplore, letters are variants of one line: 5a belongs to 5. School lines such as 5s have their own entry.
 function keyOf(d) {
+  if (d.train) return "t" + d.op + d.to;
   if (d.svc) return "s" + d.svc;
   const k = "x" + d.line, base = "x" + d.line.replace(/[a-z]$/i, "");
   return lines.has(k) || !lines.has(base) ? k : base;
@@ -28,6 +31,7 @@ function keyOf(d) {
 const short = (n) => n === "FLY" ? "Fly" : n;
 function plate(l) {
   const p = el("span", { className: "plate" + (l.ring ? " other" : ""), textContent: short(l.name) });
+  if (l.train) { p.className = "plate train"; p.innerHTML = TRAIN; }
   p.style.background = l.bg; p.style.color = l.fg; if (l.ring) p.style.setProperty("--ring", l.ring);
   return p;
 }
@@ -66,6 +70,7 @@ function drawRoutes() {
 }
 const queue = []; let loading = 0;
 function loadRoute(key) {
+  if (key[0] === "t") return; // trains arrive already placed on the track
   if (routes.has(key)) return routes.get(key).ready;
   const r = { shapes: [] };
   r.ready = new Promise((done) => queue.push(async () => {
@@ -96,6 +101,7 @@ function addBus(d, now) {
 function update(list, now, feed) {
   for (const d of list) {
     d.feed = feed; d.key = keyOf(d);
+    if (d.train) { d.bg = "#1c2340"; d.fg = "#fff"; if (!lines.has(d.key)) lines.set(d.key, { key: d.key, name: d.to, bg: d.bg, fg: d.fg, train: true, op: d.op + " trains", about: "To " + d.to }); }
     if (d.svc) { d.bg = "#fff"; d.fg = d.ring = OPS[d.op] ?? OPS["Other operators"]; if (!lines.has(d.key)) lines.set(d.key, { key: d.key, name: d.line, bg: d.bg, fg: d.fg, ring: d.ring, op: d.op }); }
     const old = buses.get(d.id), b = old ?? addBus(d, now), step = old ? metres(b.at, d.at) : 0;
     if (step > 8) {
@@ -116,12 +122,12 @@ function update(list, now, feed) {
 const lost = (b) => b.seen < feeds[b.feed].good;
 function paint(b) {
   const c = b.e.classList;
-  b.face.textContent = short(b.line);
+  if (!b.train) b.face.textContent = short(b.line); else if (!b.face.firstChild) b.face.innerHTML = TRAIN;
   b.e.style.setProperty("--bg", b.bg); b.e.style.setProperty("--fg", b.fg); if (b.ring) b.e.style.setProperty("--ring", b.ring);
-  b.e.setAttribute("aria-label", `${b.op ?? XPLORE} ${b.line} to ${b.to}`);
-  c.toggle("other", !!b.ring); c.toggle("long", b.line.length > 3);
+  b.e.setAttribute("aria-label", b.train ? `${b.op} train, ${b.line} to ${b.to}` : `${b.op ?? XPLORE} ${b.line} to ${b.to}`);
+  c.toggle("train", !!b.train); c.toggle("other", !!b.ring); c.toggle("long", !b.train && b.line.length > 3);
   c.toggle("dim", !!chosen && b.key !== chosen);
-  c.toggle("on", b === bus); c.toggle("lost", lost(b)); c.toggle("still", b.moved !== null && Date.now() - b.since > 60_000);
+  c.toggle("on", b === bus); c.toggle("lost", lost(b)); c.toggle("still", !b.train && b.moved !== null && Date.now() - b.since > 60_000);
   turn(b);
 }
 function turn(b) { b.e.classList.toggle("unknown", b.turn == null); if (b.turn != null) b.e.style.setProperty("--turn", `${b.turn}deg`); }
@@ -157,11 +163,13 @@ function punctual(s) {
 function status(b) {
   const secs = Math.round((Date.now() - b.since) / 1000);
   if (lost(b)) return "Not reporting at the moment. This is its last known position.";
+  if (b.train) return b.where;
   if (secs < 45 && b.moved) return "On the move";
   if (secs < 45) return "Waiting for its next report";
   return secs < 90 ? "Hasn’t moved for a minute" : `Hasn’t moved for ${Math.round(secs / 60)} minutes`;
 }
 function about(b) {
+  if (b.train) return `${b.op} train, the ${b.line} from ${b.from}`;
   if (b.svc) return b.op === "Other operators" ? b.vehicle : `${b.op}${b.vehicle && b.vehicle !== b.op ? `, ${b.vehicle}` : ""}`;
   return `${XPLORE}, bus ${b.id}, ${b.deck === 2 ? "double" : "single"} decker${b.model ? ` (${b.model})` : ""}${b.plate ? `, ${b.plate}` : ""}`;
 }
@@ -176,8 +184,8 @@ function showDetail() {
     box.replaceChildren(
       el("h2", { className: "blind" }, el("b", { textContent: short(bus.line) }), el("span", { textContent: bus.to || "Destination not given" })),
       ...(on ? [el("p", {}, el("strong", { textContent: on }))] : []),
-      el("p", { textContent: status(bus) }), el("p", { textContent: about(bus) }),
-      el("div", { className: "acts" }, act("follow", follow ? "Following" : "Follow this bus", () => { follow = !follow; if (follow) map.jumpTo({ center: bus.now, zoom: Math.max(map.getZoom(), 14.5) }); showDetail(); }, follow), close));
+      el("p", { textContent: status(bus) }), ...(bus.next ? [el("p", { textContent: `Next stop: ${bus.next.name}, expected ${bus.next.due}` })] : []), el("p", { textContent: about(bus) }),
+      el("div", { className: "acts" }, act("follow", follow ? "Following" : `Follow this ${bus.train ? "train" : "bus"}`, () => { follow = !follow; if (follow) map.jumpTo({ center: bus.now, zoom: Math.max(map.getZoom(), 14.5) }); showDetail(); }, follow), close));
   } else {
     const kids = [el("h2", { className: "blind" }, el("span", { textContent: stop.name }))];
     if (stop.failed) kids.push(el("p", { textContent: "Departures couldn’t be loaded. Trying again shortly." }));
@@ -209,17 +217,17 @@ function showLines() {
   if (chosen) kids.push(el("button", { type: "button", className: "all", textContent: "Show all lines", onclick: () => choose(null) }));
   const groups = new Map();
   for (const l of lines.values()) if (count.get(l.key) || l.key === chosen) groups.set(l.op, [...(groups.get(l.op) ?? []), l]);
-  const rank = (op) => op === XPLORE ? "0" : op === "Other operators" ? "2" : "1" + op;
+  const rank = (op) => op === XPLORE ? "0" : op.endsWith(" trains") ? "0" + op : op === "Other operators" ? "2" : "1" + op;
   for (const [op, list] of [...groups].sort((a, b) => rank(a[0]).localeCompare(rank(b[0])))) {
     kids.push(el("h2", { textContent: op }));
     for (const l of list.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))) {
-      const n = count.get(l.key) ?? 0, r = el("button", { type: "button", className: "row" + (n ? "" : " none") }, plate(l), el("span", { textContent: l.about ?? "To " + [...going.get(l.key) ?? ["unknown"]].sort().join(", ") }), el("span", { className: "n", textContent: n, title: "Buses out now" }));
+      const n = count.get(l.key) ?? 0, r = el("button", { type: "button", className: "row" + (n ? "" : " none") }, plate(l), el("span", { textContent: l.about ?? "To " + [...going.get(l.key) ?? ["unknown"]].sort().join(", ") }), el("span", { className: "n", textContent: n, title: "Out now" }));
       r.dataset.id = l.key; r.setAttribute("aria-pressed", chosen === l.key);
       r.addEventListener("click", () => choose(chosen === l.key ? null : l.key));
       kids.push(r);
     }
   }
-  if (!groups.size && (feeds.xplore.good || feeds.others.good)) kids.push(el("p", { textContent: `No buses are reporting in ${AREAS[area][0]} at the moment.` }));
+  if (!groups.size && (feeds.xplore.good || feeds.others.good)) kids.push(el("p", { textContent: `No buses or trains are reporting in ${AREAS[area][0]} at the moment.` }));
   box.replaceChildren(...kids);
   if (had) box.querySelector(`[data-id="${had}"]`)?.focus();
 }
@@ -233,14 +241,13 @@ async function choose(key) {
   if (chosen === key && pts?.length) map.fitBounds(pts.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds(pts[0], pts[0])), { padding: 40 });
 }
 function showState() {
-  const s = $("state"), n = [...buses.values()].filter((b) => !lost(b)).length, down = (f) => f.bad || (f.good && Date.now() - f.good > 45_000);
-  const x = down(feeds.xplore), o = down(feeds.others), any = feeds.xplore.good || feeds.others.good;
-  s.className = x || o ? "bad" : "";
-  const msg = !any ? (x && o ? "Can’t reach the bus feeds. Trying again." : "Finding buses")
-    : x && o ? "Both bus feeds are interrupted. Showing last known positions."
-    : x ? "Xplore Dundee’s feed is interrupted. Other buses are live."
-    : o ? "Only Xplore Dundee buses are live. The feed for other companies is interrupted."
-    : n ? `${n} ${n === 1 ? "bus" : "buses"} out now` : "No buses are reporting at the moment.";
+  const s = $("state"), live = [...buses.values()].filter((b) => !lost(b)), t = live.filter((b) => b.train).length, n = live.length - t;
+  const down = Object.keys(feeds).filter((k) => feeds[k].bad || (feeds[k].good && Date.now() - feeds[k].good > 45_000)), any = Object.values(feeds).some((f) => f.good);
+  const some = (n, one, many) => n ? [`${n} ${n === 1 ? one : many}`] : [], out = [...some(n, "bus", "buses"), ...some(t, "train", "trains")].join(" and ");
+  s.className = down.length ? "bad" : "";
+  const msg = down.length === 3 ? (any ? "All live feeds are interrupted. Showing last known positions." : "Can’t reach the live feeds. Trying again.")
+    : down.length ? `Live positions are interrupted for ${down.map((k) => FEEDS[k]).join(" and ")}. The rest are live.`
+    : !any ? "Finding buses and trains" : out ? out + " out now" : "No buses or trains are reporting at the moment.";
   if (s.textContent !== msg) s.textContent = msg;
 }
 async function showAlerts() {
