@@ -1,0 +1,88 @@
+// Xplore Dundee live map: node server.mjs, then open http://localhost:4174
+// Reads xploredundee.com on the map's behalf, because browsers may not read it from another site.
+// Everything is cached and shared between viewers, and nothing is fetched while nobody is watching.
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+import { fileURLToPath } from "node:url";
+import { parseAlerts, parseBuses, parseDepartures, parseLines, parseShapes, parseStops } from "./parse.mjs";
+
+const SITE = "https://www.xploredundee.com", PORT = +process.env.PORT || 4174, HOST = process.env.HOST || "127.0.0.1";
+const S = 1000, MIN = 60 * S, HOUR = 60 * MIN;
+const ROOT = resolve(fileURLToPath(new URL("./public", import.meta.url)));
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
+
+const zip = promisify(gzip);
+// Stop pages are the one thing a visitor can ask for in bulk, so all visitors together get a fixed number a minute.
+const STOPS_A_MINUTE = 60;
+let minute = 0, used = 0;
+function allowStop() {
+  const m = Math.floor(Date.now() / MIN);
+  if (m !== minute) { minute = m; used = 0; }
+  if (++used > STOPS_A_MINUTE) throw new Error("Too many stops asked for. Try again in a minute");
+}
+
+async function read(path, kind = "text") {
+  const r = await fetch(SITE + path, { signal: AbortSignal.timeout(15 * S) });
+  if (!r.ok) throw new Error(`xploredundee.com answered ${r.status}`);
+  return r[kind]();
+}
+
+const cache = new Map();
+// One request at a time per key. If a refresh fails, the last good copy is served with its real time.
+async function cached(key, life, load) {
+  let c = cache.get(key);
+  if (!c) { if (cache.size > 600) cache.delete(cache.keys().next().value); cache.set(key, (c = { at: 0, tried: 0 })); }
+  if (Date.now() - c.at < life) return c;
+  if (!c.busy && Date.now() - c.tried > 5 * S) {
+    c.tried = Date.now();
+    c.busy = load().then((v) => { c.value = v; c.at = Date.now(); c.error = null; }, (e) => { c.error = e.message; console.error(key, e.message); }).finally(() => { c.busy = null; });
+  }
+  await c.busy;
+  if (c.value === undefined) throw new Error(c.error ?? "No data yet");
+  return c;
+}
+
+const lines = () => cached("lines", 6 * HOUR, async () => { const l = parseLines(await read("/services")); if (!l.length) throw new Error("No lines found on the services page"); return l; });
+const buses = () => cached("buses", 8 * S, async () => parseBuses(await read("/_ajax/lines/vehicles?" + (await lines()).value.map((l, i) => `lines%5B${i}%5D=TRDU:${l.id}`).join("&"), "json")));
+const route = async (id) => {
+  if (!(await lines()).value.some((l) => l.id === id)) return null;
+  return cached("route " + id, 24 * HOUR, async () => {
+    const [m, s] = await Promise.all([read(`/_ajax/lines/map/TRDU/${id}`, "json"), read(`/_ajax/lines/stops/TRDU/${id}`, "json")]);
+    return { shapes: parseShapes(m), stops: parseStops(s) };
+  });
+};
+
+async function api(path) {
+  const [, , what, id] = path.split("/");
+  if (what === "lines") return lines();
+  if (what === "buses") return buses();
+  if (what === "alerts") return cached("alerts", 10 * MIN, async () => parseAlerts(await read("/service-updates")));
+  if (what === "route" && id) return route(id);
+  if (what === "stop" && /^\d{4}[0-9A-Z]{3,10}$/.test(id ?? "")) return cached("stop " + id, 20 * S, async () => { allowStop(); return parseDepartures(await read("/stops/" + id)); });
+  return null;
+}
+
+createServer(async (q, r) => {
+  const send = async (code, type, body, extra) => {
+    const head = { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "strict-origin-when-cross-origin", vary: "accept-encoding", ...extra };
+    if (body.length > 1000 && type !== "font/woff2" && /\bgzip\b/.test(q.headers["accept-encoding"] ?? "")) { body = await zip(body); head["content-encoding"] = "gzip"; }
+    r.writeHead(code, head).end(q.method === "HEAD" ? undefined : body);
+  };
+  const json = (code, v) => send(code, "application/json", JSON.stringify(v));
+  if (q.method !== "GET" && q.method !== "HEAD") return send(405, "text/plain", "Read only", { allow: "GET, HEAD" });
+  let path;
+  try { path = decodeURIComponent(new URL(q.url, "http://x").pathname); } catch { return send(400, "text/plain", "Bad address"); }
+  if (path === "/healthz") return send(200, "text/plain", "ok");
+  if (path.startsWith("/api/")) {
+    try { const c = await api(path); return c ? json(200, { data: c.value, age: Date.now() - c.at, error: c.error ?? null }) : json(404, { error: "Not found" }); }
+    catch (e) { return json(502, { error: e.message }); }
+  }
+  const file = resolve(ROOT, "." + (path.endsWith("/") ? path + "index.html" : path));
+  if (!file.startsWith(ROOT + sep)) return send(403, "text/plain", "Forbidden");
+  let body;
+  try { body = await readFile(file); } catch { return send(404, "text/plain", "Not found"); }
+  return send(200, TYPES[extname(file)] ?? "application/octet-stream", body, { "cache-control": /[\\/](vendor|fonts)[\\/]/.test(file) ? "public, max-age=86400" : "no-cache" });
+}).listen(PORT, HOST, () => console.log(`Xplore Dundee live map: http://localhost:${PORT}`));

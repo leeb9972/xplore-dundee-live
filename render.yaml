@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: xplore-dundee-live
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: node --test
+    startCommand: node server.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: HOST
+        value: 0.0.0.0

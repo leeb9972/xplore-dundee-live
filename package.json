@@ -1,0 +1,7 @@
+{
+  "name": "xplore-dundee-live",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "type": "module",
+  "scripts": { "start": "node server.mjs", "test": "node --test" }
+}
