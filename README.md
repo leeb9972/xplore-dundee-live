@@ -1,16 +1,18 @@
-# Xplore Dundee live map
+# Live buses in Dundee, Fife and Angus
 
-Every Xplore Dundee bus on a map, moving along its route. No API key and nothing to install beyond Node 22 or newer.
+Buses on a map, moving along their routes. No API key and nothing to install beyond Node 22 or newer.
 
     node server.mjs
 
 Then open http://localhost:4174. `npm test` checks the movement and page reading code.
 To open it from other devices on your network, set the environment variable `HOST` to `0.0.0.0` first.
 
-- **Positions** come from the feed behind the maps on xploredundee.com, checked every 10 seconds while the page is open.
+- **Xplore Dundee positions** come from the feed behind the maps on xploredundee.com, checked every 10 seconds while the page is open.
+- **Everyone else's positions** (Stagecoach, Ember, FlixBus and others) come from [bustimes.org](https://bustimes.org), a volunteer-run site, at most every 15 seconds. They include how early or late a bus is.
 - **Movement** between two reports is drawn along the published route. A bus therefore appears slightly behind its real position.
-- **Departures** (zoom in and click a stop) and **service updates** are read from the same site.
-- The feed doesn't say whether a bus is early or late, so the map doesn't either.
+- **Departures** (zoom in and click a stop) and **service updates** for Xplore are read from its site. Other stops use bustimes.org.
+- Xplore's feed doesn't say whether a bus is early or late, so the map doesn't either.
+- Not every bus sends its position, so a missing bus may still be running.
 
 This is unofficial. The feed is undocumented, so a change to xploredundee.com can break it: `parse.mjs` is the place to fix that.
 
@@ -28,3 +30,5 @@ xploredundee.com may refuse requests from hosting companies: Render gets a 403. 
 All visitors share one copy of the data, so the bus site is asked for positions at most every 8 seconds, and for at most 60 stop pages a minute.
 
 Base map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap.
+
+Area outlines (`areas.json`): Office for National Statistics, licensed under the Open Government Licence v3.0. Contains OS data © Crown copyright and database right 2024.

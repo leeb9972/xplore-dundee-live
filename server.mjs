@@ -1,5 +1,5 @@
-// Xplore Dundee live map: node server.mjs, then open http://localhost:4174
-// Reads xploredundee.com on the map's behalf, because browsers may not read it from another site.
+// Live map of buses in Dundee, Fife and Angus: node server.mjs, then open http://localhost:4174
+// Reads xploredundee.com (Xplore) and bustimes.org (everyone else) on the map's behalf.
 // Everything is cached and shared between viewers, and nothing is fetched while nobody is watching.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -7,9 +7,10 @@ import { extname, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { parseAlerts, parseBuses, parseDepartures, parseLines, parseShapes, parseStops } from "./parse.mjs";
+import { areaOf } from "./areas.mjs";
+import { parseAlerts, parseAround, parseBuses, parseDepartures, parseLines, parseService, parseShapes, parseStops, parseTimes } from "./parse.mjs";
 
-const SITE = "https://www.xploredundee.com", PORT = +process.env.PORT || 4174, HOST = process.env.HOST || "127.0.0.1";
+const SITE = "https://www.xploredundee.com", OTHERS = "https://bustimes.org", PORT = +process.env.PORT || 4174, HOST = process.env.HOST || "127.0.0.1";
 const S = 1000, MIN = 60 * S, HOUR = 60 * MIN;
 const ROOT = resolve(fileURLToPath(new URL("./public", import.meta.url)));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
@@ -24,9 +25,9 @@ function allowStop() {
   if (++used > STOPS_A_MINUTE) throw new Error("Too many stops asked for. Try again in a minute");
 }
 
-async function read(path, kind = "text") {
-  const r = await fetch(SITE + path, { signal: AbortSignal.timeout(15 * S) });
-  if (!r.ok) throw new Error(`xploredundee.com answered ${r.status}`);
+async function read(path, kind = "text", site = SITE) {
+  const r = await fetch(site + path, { signal: AbortSignal.timeout(15 * S) });
+  if (!r.ok) throw new Error(`${new URL(site).host} answered ${r.status}`);
   return r[kind]();
 }
 
@@ -46,7 +47,14 @@ async function cached(key, life, load) {
 }
 
 const lines = () => cached("lines", 6 * HOUR, async () => { const l = parseLines(await read("/services")); if (!l.length) throw new Error("No lines found on the services page"); return l; });
-const buses = () => cached("buses", 8 * S, async () => parseBuses(await read("/_ajax/lines/vehicles?" + (await lines()).value.map((l, i) => `lines%5B${i}%5D=TRDU:${l.id}`).join("&"), "json")));
+const buses = () => cached("buses", 8 * S, async () => parseBuses(await read("/_ajax/lines/vehicles?" + (await lines()).value.map((l, i) => `lines%5B${i}%5D=TRDU:${l.id}`).join("&"), "json")).map((b) => ({ ...b, area: areaOf(b.at) })));
+// bustimes.org is run by volunteers, so go easy on it: positions every 15 seconds, and each route once a day.
+const known = new Set();
+const around = () => cached("around", 15 * S, async () => {
+  const list = parseAround(await read("/vehicles.json?ymin=55.99&ymax=57.0&xmin=-3.85&xmax=-2.35", "json", OTHERS), areaOf, Date.now());
+  for (const b of list) known.add(String(b.svc));
+  return list;
+});
 const route = async (id) => {
   if (!(await lines()).value.some((l) => l.id === id)) return null;
   return cached("route " + id, 24 * HOUR, async () => {
@@ -59,6 +67,9 @@ async function api(path) {
   const [, , what, id] = path.split("/");
   if (what === "lines") return lines();
   if (what === "buses") return buses();
+  if (what === "around") return around();
+  if (what === "service" && known.has(id)) return cached("service " + id, 24 * HOUR, async () => parseService(await read(`/services/${id}.json`, "json", OTHERS)));
+  if (what === "times" && /^\d{3,4}[0-9A-Z]{3,10}$/.test(id ?? "")) return cached("times " + id, 30 * S, async () => { allowStop(); return parseTimes(await read(`/stops/${id}/departures`, "text", OTHERS)); });
   if (what === "alerts") return cached("alerts", 10 * MIN, async () => parseAlerts(await read("/service-updates")));
   if (what === "route" && id) return route(id);
   if (what === "stop" && /^\d{4}[0-9A-Z]{3,10}$/.test(id ?? "")) return cached("stop " + id, 20 * S, async () => { allowStop(); return parseDepartures(await read("/stops/" + id)); });
@@ -85,4 +96,4 @@ createServer(async (q, r) => {
   let body;
   try { body = await readFile(file); } catch { return send(404, "text/plain", "Not found"); }
   return send(200, TYPES[extname(file)] ?? "application/octet-stream", body, { "cache-control": /[\\/](vendor|fonts)[\\/]/.test(file) ? "public, max-age=86400" : "no-cache" });
-}).listen(PORT, HOST, () => console.log(`Xplore Dundee live map: http://localhost:${PORT}`));
+}).listen(PORT, HOST, () => console.log(`Live bus map: http://localhost:${PORT}`));

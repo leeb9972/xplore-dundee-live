@@ -48,3 +48,36 @@ export function parseAlerts(html) {
     body: text(h.match(/<\/ul>\s*((?:<p>[\s\S]*?<\/p>\s*)+)/)?.[1]),
   })).filter((a) => a.title);
 }
+
+// ---------- bustimes.org: every other operator ----------
+const COMPANY = [[/^embr/, "Ember"], [/^flix/, "FlixBus"], [/^mega/, "Megabus"], [/^loth/, "Lothian"], [/^ecbu/, "East Coast Buses"], [/^(sc|st)/, "Stagecoach"]];
+export function company(v) {
+  const code = v?.url?.match(/^\/vehicles\/([a-z]+)-/)?.[1];
+  return COMPANY.find(([r]) => r.test(code ?? ""))?.[1] ?? (/^flixbus/i.test(v?.name ?? "") ? "FlixBus" : "Other operators");
+}
+export function parseAround(list, areaOf, now) {
+  return list.flatMap((v) => {
+    if (!v.coordinates?.every(Number.isFinite) || !v.service?.line_name || !v.service_id) return [];
+    if (now - Date.parse(v.datetime) > 10 * 60_000 || /\/vehicles\/trdu-/.test(v.vehicle?.url ?? "")) return []; // out of date, or already in Xplore's own feed
+    const area = areaOf(v.coordinates);
+    if (!area) return [];
+    return [{ id: "b" + v.id, at: v.coordinates, line: String(v.service.line_name), svc: v.service_id, to: text(v.destination), bearing: Number.isFinite(v.heading) ? v.heading : null, op: company(v.vehicle), vehicle: text(v.vehicle?.name), late: Number.isFinite(v.delay) ? v.delay : null, area }];
+  });
+}
+// Routes arrive in short pieces: join each one to the piece it carries on from.
+export function parseService(j) {
+  const shapes = [];
+  for (const c of (j.geometry?.type === "LineString" ? [j.geometry.coordinates] : j.geometry?.coordinates ?? []).filter((s) => s.length > 1)) {
+    const last = shapes.at(-1), end = last?.at(-1);
+    if (end && Math.abs(end[0] - c[0][0]) < 1e-4 && Math.abs(end[1] - c[0][1]) < 1e-4) last.push(...c.slice(1)); else shapes.push([...c]);
+  }
+  const seen = new Map(shapes.map((s) => [JSON.stringify(s), s]));
+  return { shapes: [...seen.values()], stops: (j.stops?.features ?? []).flatMap((f) => { const id = f.properties?.url?.match(/\/stops\/(\w+)/)?.[1]; return id ? [{ id, name: text(f.properties.name), at: f.geometry.coordinates }] : []; }) };
+}
+export function parseTimes(html) {
+  const table = html.match(/<table>[\s\S]*?<\/table>/)?.[0] ?? "";
+  return [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].flatMap(([, r]) => {
+    const [line, to, due, expected] = [...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => text(m[1]));
+    return line && due ? [{ line, to, due: expected || due, live: !!expected }] : [];
+  });
+}

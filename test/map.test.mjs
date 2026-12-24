@@ -34,3 +34,24 @@ test("alerts and entities", () => {
   const [a] = parseAlerts('<div class="disruption-item disruption-item--line"><h3 class="x"> Delays </h3><p class="disruption-item__meta">Today</p><ul><li><a data-id="TRDU:FLY"></a></li></ul> <p>Roadworks.</p></div>');
   assert.deepEqual(a, { title: "Delays", when: "Today", lines: ["FLY"], body: "Roadworks." });
 });
+import { areaOf } from "../areas.mjs";
+import { company, parseAround, parseService, parseTimes } from "../parse.mjs";
+test("towns fall in the right area", () => {
+  const at = { dundee: [[-2.97, 56.46]], fife: [[-2.8, 56.34], [-2.7, 56.222], [-3.72, 56.07]], angus: [[-2.585, 56.558], [-2.467, 56.71]], null: [[-3.43, 56.395], [-3.19, 55.95], [-3.42, 56.205]] };
+  for (const [a, ps] of Object.entries(at)) for (const p of ps) assert.equal(String(areaOf(p)), a);
+  assert.ok(areaOf([-2.945, 56.448])); // the middle of the Tay Road Bridge
+});
+test("other companies' buses: old, duplicate and distant ones are left out", () => {
+  const now = Date.parse("2026-12-24T19:44:30Z"), v = (o) => ({ id: 1, coordinates: [-2.8, 56.34], datetime: "2026-12-24T19:44:07Z", destination: "St Andrews", service_id: 5, service: { line_name: "X58" }, vehicle: { url: "/vehicles/scfi-54317", name: "54317" }, delay: 180, ...o });
+  const out = parseAround([v(), v({ datetime: "2026-12-24T19:20:00Z" }), v({ vehicle: { url: "/vehicles/trdu-8901" } }), v({ coordinates: [-3.19, 55.95] }), v({ service: undefined })], areaOf, now);
+  assert.equal(out.length, 1); assert.deepEqual([out[0].op, out[0].late, out[0].area], ["Stagecoach", 180, "fife"]);
+  assert.equal(company({ name: "FlixBus" }), "FlixBus");
+});
+test("route pieces are joined, and empty ones ignored", () => {
+  const j = { geometry: { type: "MultiLineString", coordinates: [[], [L[0], L[1]], [L[1], L[2]], [[-3, 56], [-3.1, 56]]] }, stops: { features: [{ geometry: { coordinates: L[0] }, properties: { name: "A &amp; B", url: "/stops/64006819" } }] } };
+  const s = parseService(j); assert.deepEqual(s.shapes.map((x) => x.length), [3, 2]); assert.deepEqual(s.stops, [{ id: "64006819", name: "A & B", at: L[0] }]);
+});
+test("expected times count as live", () => {
+  const row = (x) => `<tr> <td class="nowrap"><a href="#">64</a></td> <td>St Andrews</td> <td><a>20:42</a></td>${x} </tr>`;
+  assert.deepEqual(parseTimes(`<table><tr><th></th></tr>${row("")}${row("<td>20:45</td>")}</table>`), [{ line: "64", to: "St Andrews", due: "20:42", live: false }, { line: "64", to: "St Andrews", due: "20:45", live: true }]);
+});
