@@ -15,7 +15,7 @@ import { startTrains } from "./trains.mjs";
 const SITE = "https://www.xploredundee.com", OTHERS = "https://bustimes.org", PORT = +process.env.PORT || 4174, HOST = process.env.HOST || "127.0.0.1";
 const S = 1000, MIN = 60 * S, HOUR = 60 * MIN;
 const ROOT = resolve(fileURLToPath(new URL("./public", import.meta.url)));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2" };
 
 const zip = promisify(gzip);
 // Stop pages are the one thing a visitor can ask for in bulk, so all visitors together get a fixed number a minute.

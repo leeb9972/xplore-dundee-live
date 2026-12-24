@@ -45,4 +45,4 @@ The feed reports when a train passes certain points and how late it is. The day'
 
 Unlike the bus feeds, the train feed stays connected when nobody is watching, because it only sends changes.
 
-Contains Network Rail data: contains public sector information licensed under the Open Government Licence v3.0. This project is not official and is not endorsed by Network Rail. The track (`railway.json`) is © OpenStreetMap contributors, under the Open Database Licence, with one station position from NaPTAN (Open Government Licence). `tools/build-railway.mjs` rebuilds it.
+Contains Network Rail data: contains public sector information licensed under the Open Government Licence v3.0. This project is not official and is not endorsed by Network Rail. The track (`railway.json`) is © OpenStreetMap contributors, under the Open Database Licence, with one station position from NaPTAN (Open Government Licence). `tools/build-railway.mjs` rebuilds it, and `tools/build-lines.mjs` then rebuilds the dotted line on the map (`public/railway-lines.json`).

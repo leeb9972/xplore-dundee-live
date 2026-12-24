@@ -51,6 +51,9 @@ map.on("style.load", () => {
   const labels = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
   map.addSource("routes", { type: "geojson", data: FC() });
   map.addSource("stops", { type: "geojson", data: FC() });
+  map.addSource("train-lines", { type: "geojson", data: "railway-lines.json" });
+  // Round caps on dashes of no length make dots.
+  map.addLayer({ id: "train-lines", type: "line", source: "train-lines", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#1c2340", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 2, 11, 3, 15, 5], "line-dasharray": [0, 2] } }, labels);
   map.addLayer({ id: "routes", type: "line", source: "routes", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ["get", "colour"], "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 15, 5], "line-opacity": ["get", "strong"] } }, labels);
   map.addLayer({ id: "stops", type: "circle", source: "stops", minzoom: 13.5, paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 2.5, 13.5, 3.5, 17, 8], "circle-color": "#fff", "circle-stroke-color": "#204c2c", "circle-stroke-width": 2 } });
   map.on("click", "stops", (e) => { const p = e.features[0].properties; openStop({ id: p.id, name: p.name, from: p.from }); });
