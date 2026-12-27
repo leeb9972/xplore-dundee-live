@@ -85,3 +85,24 @@ a { color: inherit; }
   .bus.train { width: 26px; height: 26px; }
   .bus.train::before { margin-top: -25px; transform-origin: 6px 25px; }
 }
+
+/* Links between the two maps */
+.views { display: flex; gap: 16px; margin-bottom: 8px; }
+.views a { color: inherit; padding: 4px 0; }
+.views a[aria-current] { text-decoration: none; font-weight: 600; border-bottom: 3px solid var(--amber); }
+
+/* The national train map */
+.uk header { background: #1c2340; }
+#find { padding: 14px 20px 10px; border-bottom: 1px solid rgb(0 0 0 / .15); }
+#find > label { font-weight: 600; }
+#find [type=search] { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 10px; padding: 10px; font: inherit; font-size: 16px; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; }
+#find fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+#find fieldset b { font-weight: 400; color: var(--soft); }
+#find .key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; font-size: 14px; }
+.key span::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--c); margin-right: 6px; }
+.uk .row { grid-template-columns: 14px 1fr auto; }
+.uk .row small { display: block; color: var(--soft); }
+.dot { width: 12px; height: 12px; border-radius: 50%; }
+#detail details { margin-top: 12px; }
+#detail summary { cursor: pointer; padding: 6px 0; }
+.hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

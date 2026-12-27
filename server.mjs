@@ -65,14 +65,23 @@ const route = async (id) => {
   });
 };
 
-const trains = startTrains(process.env.NR_LOGIN, areaOf);
+const trains = startTrains(process.env.NR_LOGIN);
+const nearHere = ([x, y]) => x > -3.9 && x < -2.2 && y > 55.9 && y < 57.1; // a quick check before the exact one
+const localTrains = (list) => list.flatMap((t) => { const area = t.kind === "passenger" && nearHere(t.at) ? areaOf(t.at) : null; return area ? [{ ...t, area }] : []; });
+// Every train in the country, packed small: names are listed once and referred to by number.
+function pack(list) {
+  const names = [], ids = new Map(), n = (s) => { let i = ids.get(s); if (i === undefined) ids.set(s, (i = names.push(s) - 1)); return i; };
+  return { trains: list.map((t) => [t.id, Math.round(t.at[0] * 1e5), Math.round(t.at[1] * 1e5), t.bearing, Math.round(t.late / 60), n(t.op), ["passenger", "empty", "freight"].indexOf(t.kind), t.line, n(t.to), n(t.from), t.head]), names };
+}
 
 async function api(path) {
   const [, , what, id] = path.split("/");
   if (what === "lines") return lines();
   if (what === "buses") return buses();
   if (what === "around") return around();
-  if (what === "trains") { const t = trains.read(); return { value: t.data, at: Date.now() - t.age, error: t.error }; }
+  if (what === "trains") { const t = trains.read(); return { value: localTrains(t.data), at: Date.now() - t.age, error: t.error }; }
+  if (what === "uk") { const t = trains.read(); return { value: pack(t.data), at: Date.now() - t.age, error: t.error ?? (trains.on ? null : "Trains are not set up on this server") }; }
+  if (what === "train" && /^t\w{6,14}$/.test(id ?? "")) { const t = trains.detail(id.slice(1)); return t && { value: t, at: Date.now(), error: null }; }
   if (what === "service" && known.has(id)) return cached("service " + id, 24 * HOUR, async () => parseService(await read(`/services/${id}.json`, "json", OTHERS)));
   if (what === "times" && /^\d{3,4}[0-9A-Z]{3,10}$/.test(id ?? "")) return cached("times " + id, 30 * S, async () => { allowStop(); return parseTimes(await read(`/stops/${id}/departures`, "text", OTHERS)); });
   if (what === "alerts") return cached("alerts", 10 * MIN, async () => parseAlerts(await read("/service-updates")));
@@ -96,6 +105,7 @@ createServer(async (q, r) => {
     try { const c = await api(path); return c ? json(200, { data: c.value, age: Date.now() - c.at, error: c.error ?? null }) : json(404, { error: "Not found" }); }
     catch (e) { return json(502, { error: e.message }); }
   }
+  if (path === "/uk") path = "/uk.html";
   const file = resolve(ROOT, "." + (path.endsWith("/") ? path + "index.html" : path));
   if (!file.startsWith(ROOT + sep)) return send(403, "text/plain", "Forbidden");
   let body;

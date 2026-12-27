@@ -1,6 +1,6 @@
-# Live buses and trains in Dundee, Fife and Angus
+# Live buses and trains
 
-Buses and trains on a map, moving along their routes. No API key and nothing to install beyond Node 22 or newer.
+Two maps: buses and trains in Dundee, Fife and Angus (`/`), and every train in Great Britain (`/uk`). Both move along their routes. No API key and nothing to install beyond Node 22 or newer.
 
     node server.mjs
 
@@ -13,7 +13,7 @@ To open it from other devices on your network, set the environment variable `HOS
 - **Departures** (zoom in and click a stop) and **service updates** for Xplore are read from its site. Other stops use bustimes.org.
 - Xplore's feed doesn't say whether a bus is early or late, so the map doesn't either.
 - Not every bus sends its position, so a missing bus may still be running.
-- Trains have no public GPS positions, so theirs are estimates (see below). Freight, empty trains, rail replacement buses and trains added at short notice are not shown.
+- Trains have no public GPS positions, so theirs are estimates (see below). Rail replacement buses and trains added at short notice are not shown. Freight and empty trains are on the national map only, and hidden until you tick them.
 
 This is unofficial. The feed is undocumented, so a change to xploredundee.com can break it: `parse.mjs` is the place to fix that.
 
@@ -41,8 +41,8 @@ Trains are optional. They need a free [Network Rail data feeds](https://publicda
 1. Save its email and password on two lines in a file that only you can read, outside this folder. Use a password you use nowhere else: the feed's connection is not encrypted.
 2. Point `NR_LOGIN` at the file. With Docker Compose, put `NR_LOGIN_FILE=/path/to/the/file` in `.env` instead. The container runs as user 1000, which must be able to read it.
 
-The feed reports when a train passes certain points and how late it is. The day's timetable (ScotRail, LNER, CrossCountry and Caledonian Sleeper) says where it goes next. The map moves the train along the track between the two, and holds it if the next report is overdue. After a restart, each train appears once it next reports.
+The feed reports when a train passes certain points and how late it is. The day's national timetable says where it goes next. The map moves the train along the track between the two, and holds it if the next report is overdue. After a restart, each train appears once it next reports. Northern Ireland and most of the London Underground are not in the feed.
 
 Unlike the bus feeds, the train feed stays connected when nobody is watching, because it only sends changes.
 
-Contains Network Rail data: contains public sector information licensed under the Open Government Licence v3.0. This project is not official and is not endorsed by Network Rail. The track (`railway.json`) is © OpenStreetMap contributors, under the Open Database Licence, with one station position from NaPTAN (Open Government Licence). `tools/build-railway.mjs` rebuilds it, and `tools/build-lines.mjs` then rebuilds the dotted line on the map (`public/railway-lines.json`).
+Contains Network Rail data: contains public sector information licensed under the Open Government Licence v3.0. This project is not official and is not endorsed by Network Rail. The track (`railway.json`, `public/outline.json` and `public/railway-lines.json`) is © OpenStreetMap contributors, under the Open Database Licence. Station positions are from NaPTAN (Open Government Licence). To rebuild the national files, run `node tools/download-railway.mjs FOLDER`, then `node tools/build-railway.mjs FOLDER`.
