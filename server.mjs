@@ -15,7 +15,7 @@ import { startTrains } from "./trains.mjs";
 const SITE = "https://www.xploredundee.com", OTHERS = "https://bustimes.org", PORT = +process.env.PORT || 4174, HOST = process.env.HOST || "127.0.0.1";
 const S = 1000, MIN = 60 * S, HOUR = 60 * MIN;
 const ROOT = resolve(fileURLToPath(new URL("./public", import.meta.url)));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2", ".ttf": "font/ttf" };
 
 const zip = promisify(gzip);
 // Stop pages are the one thing a visitor can ask for in bulk, so all visitors together get a fixed number a minute.
@@ -65,7 +65,7 @@ const route = async (id) => {
   });
 };
 
-const trains = startTrains(process.env.NR_LOGIN);
+const trains = startTrains(process.env.NR_LOGIN, process.env.SIGNALS);
 const nearHere = ([x, y]) => x > -3.9 && x < -2.2 && y > 55.9 && y < 57.1; // a quick check before the exact one
 const localTrains = (list) => list.flatMap((t) => { const area = t.kind === "passenger" && nearHere(t.at) ? areaOf(t.at) : null; return area ? [{ ...t, area }] : []; });
 // Every train in the country, packed small: names are listed once and referred to by number.
@@ -74,6 +74,7 @@ function pack(list) {
   return { trains: list.map((t) => [t.id, Math.round(t.at[0] * 1e5), Math.round(t.at[1] * 1e5), t.bearing, Math.round(t.late / 60), n(t.op), ["passenger", "empty", "freight"].indexOf(t.kind), t.line, n(t.to), n(t.from), t.head]), names };
 }
 
+const boards = new Map(); // station boards worked out in the last few seconds
 async function api(path) {
   const [, , what, id] = path.split("/");
   if (what === "lines") return lines();
@@ -82,6 +83,11 @@ async function api(path) {
   if (what === "trains") { const t = trains.read(); return { value: localTrains(t.data), at: Date.now() - t.age, error: t.error }; }
   if (what === "uk") { const t = trains.read(); return { value: pack(t.data), at: Date.now() - t.age, error: t.error ?? (trains.on ? null : "Trains are not set up on this server") }; }
   if (what === "train" && /^t\w{6,14}$/.test(id ?? "")) { const t = trains.detail(id.slice(1)); return t && { value: t, at: Date.now(), error: null }; }
+  if (what === "stations") { const v = trains.stations(); if (!v) throw new Error("The timetable is still loading"); return { value: v, at: Date.now(), error: null }; }
+  if (what === "station" && trains.known(id)) {
+    let b = boards.get(id); if (!b || Date.now() - b.at > 5 * S) { if (boards.size > 200) boards.clear(); boards.set(id, (b = { value: trains.board(id), at: Date.now(), error: null })); }
+    return b;
+  }
   if (what === "service" && known.has(id)) return cached("service " + id, 24 * HOUR, async () => parseService(await read(`/services/${id}.json`, "json", OTHERS)));
   if (what === "times" && /^\d{3,4}[0-9A-Z]{3,10}$/.test(id ?? "")) return cached("times " + id, 30 * S, async () => { allowStop(); return parseTimes(await read(`/stops/${id}/departures`, "text", OTHERS)); });
   if (what === "alerts") return cached("alerts", 10 * MIN, async () => parseAlerts(await read("/service-updates")));

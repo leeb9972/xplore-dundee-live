@@ -13,7 +13,7 @@ To open it from other devices on your network, set the environment variable `HOS
 - **Departures** (zoom in and click a stop) and **service updates** for Xplore are read from its site. Other stops use bustimes.org.
 - Xplore's feed doesn't say whether a bus is early or late, so the map doesn't either.
 - Not every bus sends its position, so a missing bus may still be running.
-- Trains have no public GPS positions, so theirs are estimates (see below). Rail replacement buses and trains added at short notice are not shown. Freight and empty trains are on the national map only, and hidden until you tick them.
+- Trains have no public GPS positions, so theirs are estimates (see below). Trains added at short notice are not shown. Rail replacement buses are on the station boards only. Freight and empty trains are on the national map only, and hidden until you tick them.
 
 This is unofficial. The feed is undocumented, so a change to xploredundee.com can break it: `parse.mjs` is the place to fix that.
 
@@ -41,7 +41,9 @@ Trains are optional. They need a free [Network Rail data feeds](https://publicda
 1. Save its email and password on two lines in a file that only you can read, outside this folder. Use a password you use nowhere else: the feed's connection is not encrypted.
 2. Point `NR_LOGIN` at the file. With Docker Compose, put `NR_LOGIN_FILE=/path/to/the/file` in `.env` instead. The container runs as user 1000, which must be able to read it.
 
-The feed reports when a train passes certain points and how late it is. The day's national timetable says where it goes next. The map moves the train along the track between the two, and holds it if the next report is overdue. After a restart, each train appears once it next reports. Northern Ireland and most of the London Underground are not in the feed.
+The feed reports when a train passes certain points and how late it is. The day's national timetable says where it goes next. The map moves the train along the track between the two, and holds it if the next report is overdue. A second feed says when a train passes each signal, but not where the signal is. Network Rail's reference file ties about half of these moves to a station. The map learns the rest by timing trains between two such points, and keeps what it learns in the file named by `SIGNALS` (a Docker volume with Compose). After a restart, each train appears once it next reports. Northern Ireland and most of the London Underground are not in the feed.
+
+Click a station for its departures and arrivals. Times and platforms are from the timetable, with live lateness and cancellations added. The dot-matrix lettering is drawn by `tools/build-font.mjs`.
 
 Unlike the bus feeds, the train feed stays connected when nobody is watching, because it only sends changes.
 

@@ -1,5 +1,6 @@
 import * as maplibregl from "./vendor/maplibre-gl.mjs";
 import { along, measure, metres, plan } from "./motion.js";
+import { addBoards } from "./board.js";
 
 const POLL = 10_000, DROP = 90_000, JUMP = 2500, XPLORE = "Xplore Dundee";
 const AREAS = { dundee: ["Dundee", [[-3.075, 56.448], [-2.845, 56.51]]], fife: ["Fife", [[-3.72, 56.02], [-2.58, 56.44]]], angus: ["Angus", [[-3.2, 56.46], [-2.42, 56.8]]] };
@@ -91,6 +92,8 @@ function loadNearby() {
   const view = map.getBounds();
   for (const b of buses.values()) if (b.svc && view.contains(b.now)) loadRoute(b.key);
 }
+
+addBoards(map, { train: (id) => { const b = buses.get(id); if (!b) return void (location.href = "uk.html#" + id); selectBus(b); map.flyTo({ center: b.now, zoom: Math.max(map.getZoom(), 12), animate: !calm.matches }); } });
 
 // ---------- buses ----------
 function addBus(d, now) {

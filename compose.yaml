@@ -11,10 +11,13 @@ services:
     ports: ["127.0.0.1:4174:4174"]
     read_only: true
     # Trains are optional. Put NR_LOGIN_FILE=/path/to/login in .env to turn them on.
-    environment: { NR_LOGIN: /run/network-rail-login }
+    environment: { NR_LOGIN: /run/network-rail-login, SIGNALS: /data/signals.json }
     volumes:
       - { type: bind, source: "${NR_LOGIN_FILE:-/dev/null}", target: /run/network-rail-login, read_only: true, bind: { create_host_path: false } }
+      - signals:/data # signal positions the map has learned
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+volumes:
+  signals:

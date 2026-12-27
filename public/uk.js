@@ -1,4 +1,5 @@
 import * as maplibregl from "./vendor/maplibre-gl.mjs";
+import { addBoards } from "./board.js";
 
 const POLL = 10_000, CLOSE = 7.5, BRITAIN = [[-6.3, 49.9], [1.9, 58.7]];
 const $ = (id) => document.getElementById(id);
@@ -42,6 +43,7 @@ map.on("style.load", () => {
   map.addLayer({ id: "dots", type: "circle", source: "trains", maxzoom: CLOSE, paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 1.8, 7.5, 4.5], "circle-color": ["match", ["get", "mood"], "bad", COLOURS.bad, "late", COLOURS.late, "good", COLOURS.good, COLOURS.other], "circle-stroke-color": "#fff", "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 0.3, 7.5, 1] } });
   map.addLayer({ id: "pointers", type: "symbol", source: "trains", minzoom: CLOSE, layout: { "icon-image": ["concat", "train-", ["get", "mood"]], "icon-size": ["interpolate", ["linear"], ["zoom"], 7.5, 0.5, 12, 0.95], "icon-rotate": ["get", "turn"], "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true, "text-field": ["step", ["zoom"], "", 10.5, ["get", "to"]], "text-font": ["Noto Sans Regular"], "text-size": 12, "text-offset": [0, 1.7], "text-anchor": "top", "text-optional": true }, paint: { "text-color": "#1c2340", "text-halo-color": "#fff", "text-halo-width": 2 } });
   map.on("click", (e) => {
+    if (e.defaultPrevented || (map.getLayer("station-names") && map.queryRenderedFeatures(e.point, { layers: ["station-names"] }).length)) return; // that opens a station board
     const r = 10, hit = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ["dots", "pointers"] });
     const gap = (f) => { const t = trains.get(f.properties.id); if (!t) return Infinity; const p = map.project(t.now); return Math.hypot(p.x - e.point.x, p.y - e.point.y); };
     if (hit.length) pick(hit.sort((a, b) => gap(a) - gap(b))[0].properties.id);
@@ -49,6 +51,8 @@ map.on("style.load", () => {
   for (const l of ["dots", "pointers"]) { map.on("mouseenter", l, () => { map.getCanvas().style.cursor = "pointer"; }); map.on("mouseleave", l, () => { map.getCanvas().style.cursor = ""; }); }
   ready = true; showWay(); draw(true);
 });
+const atTrain = (e) => map.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["dots", "pointers"] }).length > 0;
+const boards = addBoards(map, { train: (id) => pick(id, true), before: "dots", blocked: atTrain });
 let drawn = 0;
 function draw(now) {
   if (!ready) return;
@@ -96,16 +100,17 @@ function showDetail() {
     kids.push(el("h2", { className: "blind" }, el("b", { textContent: t.line }), el("span", { textContent: t.to })), el("p", {}, el("strong", { textContent: f ? punctual(f.late) : t.late >= 1 ? `${t.late} ${t.late === 1 ? "minute" : "minutes"} late` : "On time" })));
     if (f) kids.push(el("p", { textContent: f.where }), ...(f.next ? [el("p", { textContent: `Next stop: ${f.next.name}, expected ${f.next.due}` })] : []));
     kids.push(el("p", { textContent: `${t.kind === "freight" ? "Freight train" : t.kind === "empty" ? `Empty ${t.op} train` : `${t.op} train`}, the ${t.line} from ${t.from}${t.head ? ` (${t.head})` : ""}` }));
+    if (f && f.signal !== null && f.signal <= 600) kids.push(el("p", { textContent: `Passed a signal ${f.signal < 60 ? `${f.signal} seconds` : f.signal < 120 ? "1 minute" : `${Math.floor(f.signal / 60)} minutes`} ago` }));
     if (f?.seen > 600) kids.push(el("p", { textContent: `Last reported ${Math.round(f.seen / 60)} minutes ago, so this position is less certain.` }));
     kids.push(el("div", { className: "acts" }, act("follow", follow ? "Following" : "Follow this train", () => { follow = !follow; if (follow) map.jumpTo({ center: t.now, zoom: Math.max(map.getZoom(), 12.5) }); showDetail(); }, follow), close));
     if (f) {
       const table = el("table", { className: "deps" });
-      for (const c of f.calls) table.append(el("tr", { className: c.gone ? "timetable" : "" }, el("td", { textContent: c.time }), el("td", { textContent: c.name }), el("td", { textContent: c.gone ? "Left" : c.due ?? "On time" })));
+      for (const c of f.calls) table.append(el("tr", { className: c.gone ? "timetable" : "" }, el("td", { textContent: c.time }), el("td", {}, c.code ? act("stop " + c.code, c.name, () => boards.show(c.code, true)) : c.name), el("td", { textContent: c.gone ? "Left" : c.due ?? "On time" })));
       kids.push(el("details", { open: open ?? innerWidth > 700 }, el("summary", { textContent: "All stops" }), table));
     }
   }
   box.replaceChildren(...kids);
-  if (had) box.querySelector(`[data-act=${had}]`)?.focus();
+  if (had) box.querySelector(`[data-act="${had}"]`)?.focus();
 }
 function showList() {
   const box = $("lines"), had = box.contains(document.activeElement) ? document.activeElement.dataset.id : null, kids = [], row = (id, colour, text, n, fn, on) => {
@@ -116,6 +121,7 @@ function showList() {
   if (words.length || company) {
     const hits = [...trains.values()].filter((t) => kinds.has(t.kind) && (!company || t.op === company) && words.every((w) => t.text.includes(w))).sort((a, b) => a.line.localeCompare(b.line));
     kids.push(el("button", { type: "button", className: "all", textContent: "Show all trains", onclick: () => { company = null; words = []; $("q").value = ""; showList(); draw(true); } }));
+    const near = company ? [] : boards.find(words); if (near.length) kids.push(el("h2", { textContent: "Station boards" }), ...near.map(([code, name]) => row("at " + code, "#ffb52e", [name], "", () => boards.show(code, true))));
     kids.push(el("h2", { textContent: company ?? "Matching trains" }), ...(hits.length ? hits.slice(0, 60).map((t) => row(t.id, COLOURS[mood(t)], [el("b", { textContent: t.line }), ` ${t.from} to ${t.to}`], t.late >= 1 ? `+${t.late}` : "", () => pick(t.id, true), t.id === picked)) : [el("p", { textContent: "No trains out now match that. Try a start or end point." })]));
     if (hits.length > 60) kids.push(el("p", { textContent: `And ${hits.length - 60} more. Add a place or time to narrow it down.` }));
   } else if (ops.size) kids.push(el("h2", { textContent: "Companies" }), ...[...ops].sort((a, b) => b[1].n - a[1].n).map(([op, o]) => row(op, o.late / o.n > 0.3 ? COLOURS.bad : o.late / o.n > 0.12 ? COLOURS.late : COLOURS.good, [op, el("small", { textContent: o.late ? `${o.late} running 5 minutes late or more` : "All on time" })], o.n, () => { company = op; showList(); draw(true); $("lines").querySelector("button")?.focus(); })));
@@ -143,6 +149,7 @@ async function tick() {
     }
     if (!error) for (const id of trains.keys()) if (!seen.has(id)) trains.delete(id);
     good = Date.now() - age; showList(); draw(true); load();
+    if (location.hash.startsWith("#t")) { const id = location.hash.slice(1); history.replaceState(null, "", location.pathname); if (trains.has(id)) pick(id, true); } // sent here from a station board on the other map
   } catch { bad = true; } finally { busy = false; }
   showState();
 }

@@ -77,7 +77,8 @@ test("cancelled trains and cancelled dates are not shown", () => {
   t.report({ header: { msg_type: "0002" }, body: { train_id: "031A23M424" } }, at("20:01:00")); assert.equal(t.list(at("20:01:05")).length, 0);
 });
 test("freight and empty trains are labelled, and buses left out", () => {
-  assert.equal(plan1({}, "EE").kind, "empty"); assert.equal(plan1({}, "H4").op, "Freight"); assert.equal(plan1({}, "BR").calls, undefined);
+  assert.equal(plan1({}, "EE").kind, "empty"); assert.equal(plan1({}, "H4").op, "Freight"); assert.equal(plan1({}, "SS").calls, undefined);
+  const t = timetable([plan1({}, "BR")], places); assert.equal(t.heads.size, 0); assert.equal(t.stations.length > 1, true); // a replacement bus is on the boards but never on the map
 });
 test("a train's details list its stops, and which it has left", () => {
   const t = tracker([plan1()]); t.report(go, at("20:00:05"));
@@ -95,4 +96,43 @@ test("a train that runs past midnight keeps its place", () => {
 test("track between stations is about as long as the real railway", () => {
   for (const [a, b, km] of [["DUNDETB", "ARBROTH", 27], ["LEUCHRS", "DUNDETB", 13], ["KNGX", "PBRO", 123], ["RDNGSTN", "DIDCOTP", 27.5], ["CREWE", "STAFFRD", 39.5]]) { const t = track(a, b); assert.ok(t.found, `no track from ${a} to ${b}`); assert.ok(Math.abs(t.at.at(-1) / 1000 - km) < km * 0.05 + 1, `${a} to ${b}: ${t.at.at(-1) / 1000} km`); }
   assert.ok(metres(place(track("KNGX", "PBRO"), 0.5).at, [-0.27, 52.1]) < 15000);
+});
+import { Signals } from "../signals.mjs";
+import { nearest, station } from "../trains.mjs";
+const SMART = [["0001", "0002", "03054", "D", 0], ["0004", "0005", "03041", "C", 0]].map(([FROMBERTH, TOBERTH, STANOX, EVENT, o]) => ({ STEPTYPE: "B", TD: "DE", FROMBERTH, TOBERTH, STANOX, EVENT, BERTHOFFSET: String(o) }));
+const spots = { "03054": station("DUNDETB").at, "03041": station("BRFRY").at }, passes = (from, to, t) => ({ area_id: "DE", descr: "1A23", from, to, time: String(at(t)) });
+const withSignals = () => { const s = new Signals(); s.load(SMART, (x) => spots[x] ?? null); const t = new Tracker(s); t.table = timetable([plan1()], places); t.report(go, at("20:00:05")); return t; };
+test("a signal's place is learned from trains timed either side of it", () => {
+  const t = withSignals();
+  for (let i = 0; i < 3; i++) { // three trains, each passing the signal 2 minutes into a 5 minute run
+    const u = withSignals(); u.signals = t.signals;
+    u.signal(passes("0001", "0002", "20:00:00"), at("20:00:01")); u.signal(passes("0002", "0004", "20:02:00"), at("20:02:01")); u.signal(passes("0004", "0005", "20:05:00"), at("20:05:01"));
+  }
+  const way = track("DUNDETB", "BRFRY"), n = nearest(way, t.signals.where("DE00020004")); assert.ok(n.off < 5); assert.ok(Math.abs(n.share - 0.4) < 0.02);
+  // A train that reaches the signal a minute late is moved back to it, then held at the next one it has not passed.
+  t.signals.learn("DE00040006", place(way, 0.7).at); t.signals.learn("DE00040006", place(way, 0.7).at); t.signals.learn("DE00040006", place(way, 0.7).at);
+  t.signal(passes("0001", "0002", "20:00:00"), at("20:00:01")); t.signal(passes("0002", "0004", "20:03:00"), at("20:03:01"));
+  assert.ok(Math.abs(nearest(way, t.list(at("20:03:01"))[0].at).share - 0.4) < 0.03);
+  assert.ok(Math.abs(nearest(way, t.list(at("20:09:00"))[0].at).share - 0.7) < 0.03);
+});
+test("a signal move is ignored when two trains could have made it, or it is far away", () => {
+  const t = withSignals(), twin = { ...t.trains.get("031A23M424"), berth: null }; t.trains.set("041A23M424", twin); t.heads.get("1A23").add("041A23M424");
+  t.signal(passes("0001", "0002", "20:00:10"), at("20:00:11")); assert.equal(t.moves.matched, 0);
+  const u = withSignals(); u.signals.areas.set("LO", new Map([["1", [-0.1, 51.5]]])); u.signal({ ...passes("9", "8", "20:00:10"), area_id: "LO" }, at("20:00:11")); assert.equal(u.moves.matched, 0);
+});
+test("learned positions survive a restart", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs"), { tmpdir } = await import("node:os"), dir = mkdtempSync(tmpdir() + "/signals-"), f = dir + "/s.json", s = new Signals(f);
+  for (let i = 0; i < 3; i++) s.learn("DE00020004", [-2.9, 56.46]); s.save(); assert.deepEqual(new Signals(f).where("DE00020004"), [-2.9, 56.46]); rmSync(dir, { recursive: true });
+});
+test("a station board shows live lateness, calling points and cancellations", () => {
+  const full = (uid, head, h) => { const t = (m) => String(h).padStart(2, "0") + m; return parseSchedule(JSON.stringify({ JsonScheduleV1: { CIF_train_uid: uid, CIF_stp_indicator: "P", atoc_code: "SR", schedule_start_date: "2026-12-01", schedule_end_date: "2027-05-01", schedule_days_runs: "1111111", schedule_segment: { signalling_id: head, CIF_train_category: "OO", schedule_location: [{ ...stopAt("DUNDETB", null, t("00")), platform: "4" }, stopAt("BRFRY", t("05"), t("06")), stopAt("ARBROTH", t("20"), null)] } } }), places); };
+  const t = new Tracker(); t.table = timetable([full("A1", "1A23", 20), full("B2", "1B45", 21), full("B3", "1B46", 21)], places); // B3 is B2 filed twice
+  t.report(move("03054", "DEPARTURE", "20:00:00", "20:03:00", "03041"), at("20:03:05"));
+  const b = t.board("BRFRY", at("20:04:00")); assert.deepEqual(b.departures.map((r) => [r.time, r.place, r.status]), [["20:06", "Arbroath", "20:09"], ["21:06", "Arbroath", "Planned"]]);
+  assert.deepEqual(b.departures[0].calls, [["Arbroath", "20:23"]]); assert.equal(b.arrivals[0].place, "Dundee");
+  assert.deepEqual(t.board("DUNDETB", at("20:04:00")).departures.map((r) => [r.time, r.platform]), [["21:00", "4"]]); // the 20:00 has gone
+  t.report({ header: { msg_type: "0001" }, body: { train_id: "031B45M424", train_uid: "B2", tp_origin_timestamp: "2026-12-24" } }, at("20:05:00"));
+  t.report({ header: { msg_type: "0002" }, body: { train_id: "031B45M424", canx_type: "AT ORIGIN", loc_stanox: "03054" } }, at("20:06:00"));
+  assert.equal(t.board("BRFRY", at("20:07:00")).departures[1].status, "Planned"); // its twin still runs
+  t.off.set("B3 2026-12-24", null); assert.equal(t.board("BRFRY", at("20:07:00")).departures[1].status, "Cancelled"); assert.equal(t.board("NOWHERE", at("20:07:00")), null);
 });
