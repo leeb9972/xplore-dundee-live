@@ -37,8 +37,14 @@ export const parseStops = (geo) => geo.features.map((f) => ({ id: f.properties.a
 export function parseDepartures(html) {
   return [...html.matchAll(/<a class="single-visit single-visit--(\w+)[\s\S]*?<\/a>/g)].map(([h, kind]) => {
     const get = (c) => text(h.match(new RegExp(`${c}"[^>]*>([\\s\\S]*?)</div>`))?.[1]);
-    return { line: get("single-visit__name"), to: get("single-visit__description"), due: get("single-visit__arrival-time__cell"), live: kind === "expected", bg: colour(h.match(/background-color:\s*(#\w+)/)?.[1], "#204C2C") };
+    return { line: get("single-visit__name"), to: get("single-visit__description"), due: get("single-visit__arrival-time__cell"), live: kind === "expected", bg: colour(h.match(/background-color:\s*(#\w+)/)?.[1], "#204C2C"), time: h.match(/[?;&]time=(\d\d:\d\d)/)?.[1], path: h.match(/href="(\/journey\/[^"]+)"/)?.[1].replace(/&amp;/g, "&") };
   });
+}
+// The stops a journey still has to make after the one it was opened from.
+export function parseCalls(html, stop, time) {
+  const all = [...html.matchAll(/data-atcocode="(\w+)" data-time="(\d\d:\d\d)"[\s\S]*?__button__stop">([\s\S]*?)<\/div>/g)].map(([, id, at, name]) => ({ id, at, name: text(name) }));
+  let i = all.findIndex((s) => s.id === stop && s.at === time); if (i < 0) i = all.findIndex((s) => s.id === stop);
+  return i < 0 ? [] : all.slice(i + 1).map((s) => [s.name, s.at]);
 }
 
 export function parseAlerts(html) {
@@ -77,7 +83,8 @@ export function parseService(j) {
 export function parseTimes(html) {
   const table = html.match(/<table>[\s\S]*?<\/table>/)?.[0] ?? "";
   return [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].flatMap(([, r]) => {
-    const [line, to, due, expected] = [...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => text(m[1]));
-    return line && due ? [{ line, to, due: expected || due, live: !!expected }] : [];
+    const cells = [...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]), bus = cells[1]?.match(/<div class="vehicle">([\s\S]*?)<\/div>/), url = bus?.[1].match(/href="([^"]+)"/)?.[1] ?? "";
+    const [line, to, time, expected] = [cells[0], cells[1]?.replace(bus?.[0] ?? "", ""), cells[2], cells[3]].map(text);
+    return line && time ? [{ line, to, time, expected, service: cells[0].match(/\/services\/([\w-]+)/)?.[1] ?? line, vehicle: text(bus?.[1]), op: !bus ? null : /\/trdu-/.test(url) ? "Xplore Dundee" : company({ url, name: "" }) }] : [];
   });
 }

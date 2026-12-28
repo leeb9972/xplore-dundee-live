@@ -1,6 +1,6 @@
 FROM node:24.24.0-alpine
 WORKDIR /app
-COPY package.json server.mjs parse.mjs areas.mjs areas.json trains.mjs signals.mjs railway.json ./
+COPY package.json server.mjs parse.mjs stops.mjs areas.mjs areas.json trains.mjs signals.mjs railway.json ./
 COPY public ./public
 ENV HOST=0.0.0.0 PORT=4174
 RUN mkdir /data && chown node /data

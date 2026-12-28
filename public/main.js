@@ -13,7 +13,7 @@ const buses = new Map(), routes = new Map(), lines = new Map();
 // The two feeds are kept apart, so one can fail while the other carries on.
 const feeds = { xplore: { path: "buses", good: 0, bad: false }, others: { path: "around", good: 0, bad: false }, trains: { path: "trains", good: 0, bad: false } };
 const FEEDS = { xplore: "Xplore Dundee buses", others: "other companies’ buses", trains: "trains" };
-let area = "dundee", chosen = null, bus = null, stop = null, follow = false;
+let area = "dundee", chosen = null, bus = null, follow = false;
 try { const a = localStorage.getItem("area"); if (AREAS[a]) area = a; } catch {}
 
 async function get(path) {
@@ -56,12 +56,31 @@ map.on("style.load", () => {
   // Round caps on dashes of no length make dots.
   map.addLayer({ id: "train-lines", type: "line", source: "train-lines", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#1c2340", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 2, 11, 3, 15, 5], "line-dasharray": [0, 2] } }, labels);
   map.addLayer({ id: "routes", type: "line", source: "routes", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ["get", "colour"], "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 15, 5], "line-opacity": ["get", "strong"] } }, labels);
-  map.addLayer({ id: "stops", type: "circle", source: "stops", minzoom: 13.5, paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 2.5, 13.5, 3.5, 17, 8], "circle-color": "#fff", "circle-stroke-color": "#204c2c", "circle-stroke-width": 2 } });
-  map.on("click", "stops", (e) => { const p = e.features[0].properties; openStop({ id: p.id, name: p.name, from: p.from }); });
+  map.addLayer({ id: "stops", type: "circle", source: "stops", minzoom: 13.5, filter: ["any", ["get", "on"], [">=", ["zoom"], 13]], paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 2.5, 13.5, 3.5, 17, 8], "circle-color": "#fff", "circle-stroke-color": "#204c2c", "circle-stroke-width": 2 } });
+  map.addLayer({ id: "stop-names", type: "symbol", source: "stops", minzoom: 15.5, layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 12, "text-offset": [0, 0.9], "text-anchor": "top", "text-padding": 6, "text-optional": true }, paint: { "text-color": "#204c2c", "text-halo-color": "#fff", "text-halo-width": 1.5 } });
+  // Stops are small, so a tap close to one counts. Stations and buses come first.
+  map.on("click", ({ point: { x, y } }) => {
+    const on = ["stations", "station-names"].filter((l) => map.getLayer(l)), near = map.queryRenderedFeatures([[x - 12, y - 12], [x + 12, y + 12]], { layers: ["stops"] });
+    if (!near.length || (on.length && map.queryRenderedFeatures([x, y], { layers: on }).length)) return;
+    const far = (f) => { const p = map.project(f.geometry.coordinates); return Math.hypot(p.x - x, p.y - y); }, s = allStops.get(near.sort((a, b) => far(a) - far(b))[0].properties.id);
+    if (s) boards.showStop(s);
+  });
   map.on("mouseenter", "stops", () => { map.getCanvas().style.cursor = "pointer"; });
   map.on("mouseleave", "stops", () => { map.getCanvas().style.cursor = ""; });
   drawRoutes();
 });
+// Every bus stop in the three areas. The list is only fetched once someone has zoomed in far enough to see them.
+const allStops = new Map(); let stopsAsked = false;
+async function loadStops() {
+  if (stopsAsked || map.getZoom() < 12.5) return;
+  stopsAsked = true;
+  try {
+    const r = await fetch("stops.json"); if (!r.ok) throw new Error();
+    for (const [id, name, place, heading, x, y] of await r.json()) allStops.set(id, { id, name, place, heading, at: [x / 1e5, y / 1e5] });
+    drawRoutes();
+  } catch { setTimeout(() => { stopsAsked = false; loadStops(); }, 20_000); }
+}
+map.on("moveend", loadStops);
 // Xplore's network is always drawn. Other companies' routes appear when their line or bus is picked.
 function drawRoutes() {
   if (!map.getSource("routes")) return;
@@ -69,8 +88,10 @@ function drawRoutes() {
   const show = [...routes].filter(([k, r]) => r.stops && (chosen ? k === chosen : k[0] === "x" || k === focus));
   map.getSource("routes").setData(FC(show.map(([k, r]) => ({ type: "Feature", properties: { colour: lines.get(k)?.ring ?? lines.get(k)?.bg ?? "#204c2c", strong: k === focus ? 0.8 : 0.35 }, geometry: { type: "MultiLineString", coordinates: r.shapes.map((s) => s.points) } }))));
   map.setLayerZoomRange("stops", focus ? 11.5 : 13.5, 24);
-  const stops = new Map(show.flatMap(([k, r]) => r.stops.map((s) => [s.id, { ...s, from: k[0] === "x" ? "stop" : "times" }])));
-  map.getSource("stops").setData(FC([...stops.values()].map((s) => ({ type: "Feature", properties: { id: s.id, name: s.name, from: s.from }, geometry: { type: "Point", coordinates: s.at } }))));
+  for (const [, r] of show) for (const s of r.stops) if (!allStops.has(s.id)) allStops.set(s.id, s);
+  // A picked line shows only its own stops. A picked bus shows its route's from further out, and the rest close up.
+  const own = new Set((routes.get(focus)?.stops ?? []).map((s) => s.id)), stops = [...allStops.values()].filter((s) => !chosen || own.has(s.id));
+  map.getSource("stops").setData(FC(stops.map((s) => ({ type: "Feature", properties: { id: s.id, name: s.name, on: own.has(s.id) }, geometry: { type: "Point", coordinates: s.at } }))));
 }
 const queue = []; let loading = 0;
 function loadRoute(key) {
@@ -93,7 +114,13 @@ function loadNearby() {
   for (const b of buses.values()) if (b.svc && view.contains(b.now)) loadRoute(b.key);
 }
 
-addBoards(map, { train: (id) => { const b = buses.get(id); if (!b) return void (location.href = "uk.html#" + id); selectBus(b); map.flyTo({ center: b.now, zoom: Math.max(map.getZoom(), 12), animate: !calm.matches }); } });
+const small = matchMedia("(max-width: 760px)");
+const boards = addBoards(map, {
+  extra(r) { // a bus on a stop's board
+    const b = r.vehicle && [...buses.values()].find((b) => b.vehicle === r.vehicle); if (b) return ["Show this bus on the map", () => { selectBus(b); map.flyTo({ center: b.now, zoom: Math.max(map.getZoom(), 14), animate: !calm.matches }); }];
+    if (r.op === XPLORE) { const k = keyOf(r); if (lines.has(k)) return [`Show line ${short(lines.get(k).name)} on the map`, () => choose(k)]; }
+  },
+  train: (id) => { const b = buses.get(id); if (!b) return void (location.href = "uk.html#" + id); selectBus(b); map.flyTo({ center: b.now, zoom: Math.max(map.getZoom(), 12), animate: !calm.matches }); } });
 
 // ---------- buses ----------
 function addBus(d, now) {
@@ -154,13 +181,7 @@ requestAnimationFrame(frame);
 
 // ---------- panel ----------
 const repaint = () => { for (const b of buses.values()) paint(b); };
-function selectBus(b) { bus = b; stop = null; follow = false; loadRoute(b.key); repaint(); showDetail(); drawRoutes(); }
-async function openStop(s) {
-  const fresh = stop?.id !== s.id;
-  stop = s; bus = null; follow = false; if (fresh) { repaint(); showDetail(); }
-  try { const { data, age } = await get(`${s.from}/${s.id}`); if (stop?.id === s.id) { stop = { ...stop, deps: data, late: age > 90_000, failed: false }; showDetail(); } }
-  catch { if (stop?.id === s.id) { stop = { ...stop, failed: true }; showDetail(); } }
-}
+function selectBus(b) { bus = b; follow = false; if (small.matches) boards.close(); loadRoute(b.key); repaint(); showDetail(); drawRoutes(); }
 function punctual(s) {
   if (s == null) return null;
   const m = Math.round(Math.abs(s) / 60);
@@ -180,30 +201,17 @@ function about(b) {
   return `${XPLORE}, bus ${b.id}, ${b.deck === 2 ? "double" : "single"} decker${b.model ? ` (${b.model})` : ""}${b.plate ? `, ${b.plate}` : ""}`;
 }
 function showDetail() {
-  const box = $("detail"); box.hidden = !bus && !stop;
+  const box = $("detail"); box.hidden = !bus;
   if (box.hidden) return box.replaceChildren();
   const had = box.contains(document.activeElement) ? document.activeElement.dataset.act : null;
   const act = (name, label, fn, on) => { const b = el("button", { type: "button", textContent: label }); b.dataset.act = name; if (on !== undefined) b.setAttribute("aria-pressed", on); b.addEventListener("click", fn); return b; };
-  const close = act("close", "Close", () => { bus = stop = null; follow = false; repaint(); showDetail(); drawRoutes(); });
-  if (bus) {
-    const on = punctual(bus.late);
-    box.replaceChildren(
-      el("h2", { className: "blind" }, el("b", { textContent: short(bus.line) }), el("span", { textContent: bus.to || "Destination not given" })),
-      ...(on ? [el("p", {}, el("strong", { textContent: on }))] : []),
-      el("p", { textContent: status(bus) }), ...(bus.next ? [el("p", { textContent: `Next stop: ${bus.next.name}, expected ${bus.next.due}` })] : []), el("p", { textContent: about(bus) }),
-      el("div", { className: "acts" }, act("follow", follow ? "Following" : `Follow this ${bus.train ? "train" : "bus"}`, () => { follow = !follow; if (follow) map.jumpTo({ center: bus.now, zoom: Math.max(map.getZoom(), 14.5) }); showDetail(); }, follow), close));
-  } else {
-    const kids = [el("h2", { className: "blind" }, el("span", { textContent: stop.name }))];
-    if (stop.failed) kids.push(el("p", { textContent: "Departures couldn’t be loaded. Trying again shortly." }));
-    else if (!stop.deps) kids.push(el("p", { textContent: "Loading departures" }));
-    else if (!stop.deps.length) kids.push(el("p", { textContent: "No more buses listed from this stop." }));
-    else {
-      const t = el("table", { className: "deps" });
-      for (const d of stop.deps.slice(0, 8)) t.append(el("tr", { className: d.live ? "" : "timetable" }, el("td", { textContent: d.line }), el("td", { textContent: d.to }), el("td", { textContent: d.due })));
-      kids.push(t, el("p", { textContent: stop.late ? "These times are out of date. Trying again shortly." : (stop.from === "stop" ? "Xplore buses only. " : "") + "Bright times are live. Dimmed times are from the timetable." }));
-    }
-    kids.push(el("div", { className: "acts" }, close)); box.replaceChildren(...kids);
-  }
+  const close = act("close", "Close", () => { bus = null; follow = false; repaint(); showDetail(); drawRoutes(); });
+  const on = punctual(bus.late);
+  box.replaceChildren(
+    el("h2", { className: "blind" }, el("b", { textContent: short(bus.line) }), el("span", { textContent: bus.to || "Destination not given" })),
+    ...(on ? [el("p", {}, el("strong", { textContent: on }))] : []),
+    el("p", { textContent: status(bus) }), ...(bus.next ? [el("p", { textContent: `Next stop: ${bus.next.name}, expected ${bus.next.due}` })] : []), el("p", { textContent: about(bus) }),
+    el("div", { className: "acts" }, act("follow", follow ? "Following" : `Follow this ${bus.train ? "train" : "bus"}`, () => { follow = !follow; if (follow) map.jumpTo({ center: bus.now, zoom: Math.max(map.getZoom(), 14.5) }); showDetail(); }, follow), close));
   if (had) box.querySelector(`[data-act=${had}]`)?.focus();
 }
 function showAreas() {
@@ -279,6 +287,5 @@ async function pull(name) {
 function tick() { if (!document.hidden) for (const name in feeds) pull(name); }
 showAreas(); tick(); showAlerts();
 setInterval(tick, POLL); setInterval(showState, 1000);
-setInterval(() => { if (stop && !document.hidden) openStop(stop); }, 30_000);
 setInterval(() => { if (!document.hidden) showAlerts(); }, 600_000);
 document.addEventListener("visibilitychange", tick);

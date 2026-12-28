@@ -9,7 +9,8 @@ import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { areaOf } from "./areas.mjs";
-import { parseAlerts, parseAround, parseBuses, parseDepartures, parseLines, parseService, parseShapes, parseStops, parseTimes } from "./parse.mjs";
+import { parseAlerts, parseAround, parseBuses, parseCalls, parseDepartures, parseLines, parseService, parseShapes, parseStops, parseTimes } from "./parse.mjs";
+import { stopBoard } from "./stops.mjs";
 import { startTrains } from "./trains.mjs";
 
 const SITE = "https://www.xploredundee.com", OTHERS = "https://bustimes.org", PORT = +process.env.PORT || 4174, HOST = process.env.HOST || "127.0.0.1";
@@ -18,13 +19,14 @@ const ROOT = resolve(fileURLToPath(new URL("./public", import.meta.url)));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2", ".ttf": "font/ttf" };
 
 const zip = promisify(gzip);
-// Stop pages are the one thing a visitor can ask for in bulk, so all visitors together get a fixed number a minute.
+// Stop pages are the one thing a visitor can ask for in bulk, so all visitors together get a fixed number a minute from each site.
 const STOPS_A_MINUTE = 60;
-let minute = 0, used = 0;
-function allowStop() {
-  const m = Math.floor(Date.now() / MIN);
-  if (m !== minute) { minute = m; used = 0; }
-  if (++used > STOPS_A_MINUTE) throw new Error("Too many stops asked for. Try again in a minute");
+let minute = 0; const used = new Map();
+function allowStop(site) {
+  const m = Math.floor(Date.now() / MIN), n = m === minute ? (used.get(site) ?? 0) + 1 : 1;
+  if (m !== minute) { minute = m; used.clear(); }
+  used.set(site, n);
+  if (n > STOPS_A_MINUTE) throw new Error("Too many stops asked for. Try again in a minute");
 }
 
 async function read(path, kind = "text", site = SITE) {
@@ -37,7 +39,7 @@ const cache = new Map();
 // One request at a time per key. If a refresh fails, the last good copy is served with its real time.
 async function cached(key, life, load) {
   let c = cache.get(key);
-  if (!c) { if (cache.size > 600) cache.delete(cache.keys().next().value); cache.set(key, (c = { at: 0, tried: 0 })); }
+  if (!c) { if (cache.size > 600) for (const k of cache.keys()) if (/^(stop|times|calls) /.test(k)) { cache.delete(k); break; } cache.set(key, (c = { at: 0, tried: 0 })); }
   if (Date.now() - c.at < life) return c;
   if (!c.busy && Date.now() - c.tried > 5 * S) {
     c.tried = Date.now();
@@ -65,6 +67,29 @@ const route = async (id) => {
   });
 };
 
+// Which stops Xplore uses is known once its routes are loaded, which every open map does. Until then, ask about any stop in Dundee.
+async function hasXplore(id) {
+  const all = (await lines()).value.map((l) => cache.get("route " + l.id)?.value);
+  return all.some((r) => r?.stops.some((s) => s.id === id)) || (id.startsWith("640") && !all.every(Boolean));
+}
+const journeys = new Map(); // journeys seen on a board lately, so that only those can be looked up
+async function stopTimes(id) {
+  // A site that has no page for the stop has no buses there, which is not a fault.
+  const page = async (site, path, parse) => { allowStop(site); try { return parse(await read(path, "text", site)); } catch (e) { if (/ 404$/.test(e.message)) return []; throw e; } };
+  const own = async () => !(await hasXplore(id)) ? null : cached("stop " + id, 25 * S, () => page(SITE, "/stops/" + id, parseDepartures));
+  const [x, b] = await Promise.allSettled([own(), cached("times " + id, 30 * S, () => page(OTHERS, `/stops/${id}/departures`, parseTimes))]);
+  // Old times are worse than none at a bus stop, so drop a source that has been out for three minutes and say so.
+  const now = Date.now(), ok = (r) => r.status === "fulfilled" && (!r.value || now - r.value.at < 3 * MIN), missing = [...(ok(x) ? [] : ["Xplore Dundee"]), ...(ok(b) ? [] : ["other companies"])];
+  if (missing.length === 2) throw new Error("No times could be loaded for this stop");
+  const rows = stopBoard(ok(x) && x.value ? { at: x.value.at, rows: x.value.value } : null, ok(b) ? b.value.value : null, now).map(({ path, ...r }) => {
+    if (!path) return r;
+    const key = `${id}-${r.time.replace(":", "")}-${r.line}`;
+    journeys.delete(key); journeys.set(key, { path, id, time: r.time }); if (journeys.size > 3000) journeys.delete(journeys.keys().next().value);
+    return { ...r, key };
+  });
+  return { value: { rows, missing }, at: now, error: null };
+}
+
 const trains = startTrains(process.env.NR_LOGIN, process.env.SIGNALS);
 const nearHere = ([x, y]) => x > -3.9 && x < -2.2 && y > 55.9 && y < 57.1; // a quick check before the exact one
 const localTrains = (list) => list.flatMap((t) => { const area = t.kind === "passenger" && nearHere(t.at) ? areaOf(t.at) : null; return area ? [{ ...t, area }] : []; });
@@ -89,10 +114,10 @@ async function api(path) {
     return b;
   }
   if (what === "service" && known.has(id)) return cached("service " + id, 24 * HOUR, async () => parseService(await read(`/services/${id}.json`, "json", OTHERS)));
-  if (what === "times" && /^\d{3,4}[0-9A-Z]{3,10}$/.test(id ?? "")) return cached("times " + id, 30 * S, async () => { allowStop(); return parseTimes(await read(`/stops/${id}/departures`, "text", OTHERS)); });
+  if (what === "stop" && /^\d{3,4}[0-9A-Z]{3,10}$/.test(id ?? "")) return stopTimes(id);
+  if (what === "calls" && journeys.has(id)) { const j = journeys.get(id); return cached("calls " + id, HOUR, async () => { allowStop(SITE); return parseCalls(await read(j.path), j.id, j.time); }); }
   if (what === "alerts") return cached("alerts", 10 * MIN, async () => parseAlerts(await read("/service-updates")));
   if (what === "route" && id) return route(id);
-  if (what === "stop" && /^\d{4}[0-9A-Z]{3,10}$/.test(id ?? "")) return cached("stop " + id, 20 * S, async () => { allowStop(); return parseDepartures(await read("/stops/" + id)); });
   return null;
 }
 

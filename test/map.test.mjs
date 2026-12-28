@@ -53,7 +53,9 @@ test("route pieces are joined, and empty ones ignored", () => {
 });
 test("expected times count as live", () => {
   const row = (x) => `<tr> <td class="nowrap"><a href="#">64</a></td> <td>St Andrews</td> <td><a>20:42</a></td>${x} </tr>`;
-  assert.deepEqual(parseTimes(`<table><tr><th></th></tr>${row("")}${row("<td>20:45</td>")}</table>`), [{ line: "64", to: "St Andrews", due: "20:42", live: false }, { line: "64", to: "St Andrews", due: "20:45", live: true }]);
+  const rows = parseTimes(`<table><tr><th></th></tr>${row("")}${row("<td>20:45</td>")}</table>`);
+  assert.deepEqual(rows.map((r) => [r.line, r.to, r.time, r.expected]), [["64", "St Andrews", "20:42", ""], ["64", "St Andrews", "20:42", "20:45"]]);
+  assert.deepEqual(stopBoard(null, rows, Date.parse("2026-12-28T20:40:00Z")).map((r) => [r.due, r.live]), [["Planned", false], ["5 min", true]]);
 });
 import { Tracker, local, parsePlaces, parseSchedule, place, timetable, track } from "../trains.mjs";
 const CORPUS = [["DUNDETB", "03054"], ["BRFRY", "03041"], ["ARBROTH", "03023"], ["ABRDEEN", "02050"], ["DNDEJN", "03053"]].map(([TIPLOC, STANOX]) => ({ TIPLOC, STANOX, NLCDESC: TIPLOC }));
@@ -135,4 +137,36 @@ test("a station board shows live lateness, calling points and cancellations", ()
   t.report({ header: { msg_type: "0002" }, body: { train_id: "031B45M424", canx_type: "AT ORIGIN", loc_stanox: "03054" } }, at("20:06:00"));
   assert.equal(t.board("BRFRY", at("20:07:00")).departures[1].status, "Planned"); // its twin still runs
   t.off.set("B3 2026-12-24", null); assert.equal(t.board("BRFRY", at("20:07:00")).departures[1].status, "Cancelled"); assert.equal(t.board("NOWHERE", at("20:07:00")), null);
+});
+
+import { parseCalls } from "../parse.mjs";
+import { minuteOf, stopBoard } from "../stops.mjs";
+const when = (t) => Date.parse(`2026-12-28T${t}:00Z`), X = (line, time, due, live = true) => ({ line, to: "Ninewells", time, due, live, path: "/journey/" + line });
+const B = (line, time, expected = "", op = null, service = line) => ({ line, to: "Kirriemuir", time, expected, op, service, vehicle: "" });
+const board = (x, b, t) => stopBoard(x && { at: when(t), rows: x }, b, when(t)).map((r) => [r.line, r.time, r.due, r.op]);
+test("a stop's board lists each Xplore bus once and keeps another company's bus with the same number", () => {
+  const x = [X("22", "15:30", "5 mins"), X("22", "15:50", "24 mins")], b = [B("22", "15:30", "", null, "xplore-22"), B("22", "15:50", "", null, "xplore-22"), B("22", "16:10", "", null, "xplore-22"), B("22", "15:31", "15:40", "Stagecoach", "kirriemuir-22"), B("22", "17:45", "", null, "kirriemuir-22")];
+  assert.deepEqual(board(x, b, "15:26"), [["22", "15:30", "5 min", "Xplore Dundee"], ["22", "15:31", "14 min", "Stagecoach"], ["22", "15:50", "24 min", "Xplore Dundee"], ["22", "17:45", "Planned", "Stagecoach"]]);
+});
+test("without Xplore's own times, bustimes.org's are used", () => assert.equal(board(null, [B("5", "15:30")], "15:26").length, 1));
+test("due times count down from when they were read, and work across midnight", () => {
+  assert.equal(stopBoard({ at: when("15:20"), rows: [X("5", "15:30", "10 mins")] }, [], when("15:22"))[0].due, "8 min");
+  assert.deepEqual(board([], [B("5", "23:50", "23:58"), B("5", "00:10", "00:12"), B("5", "05:30")], "23:56").map((r) => r[2]), ["2 min", "16 min", "Planned"]);
+  assert.deepEqual(board([], [B("5", "15:00", "15:10"), B("5", "15:10", "Cancelled"), B("5", "17:00", "17:05")], "15:12").map((r) => r[2]), ["17:05"]);
+  assert.deepEqual(board([], [B("5", "15:15", "Cancelled")], "15:12").map((r) => r[2]), ["Cancelled"]);
+  assert.equal(minuteOf(Date.parse("2026-07-01T12:00:00Z")), 13 * 60);
+});
+test("the fleet number is kept apart from the destination", () => {
+  const row = `<table><tr><td><a href="/services/73-arbroath">73</a></td><td>City Centre <div class="vehicle"><a href="/vehicles/scfi-80225">80225 - SK25 AVL</a></div></td><td><a>15:22</a></td><td><a>15:27</a></td></tr></table>`;
+  assert.deepEqual(parseTimes(row), [{ line: "73", to: "City Centre", time: "15:22", expected: "15:27", service: "73-arbroath", vehicle: "80225 - SK25 AVL", op: "Stagecoach" }]);
+  assert.equal(parseTimes(row.replace("scfi", "trdu"))[0].op, "Xplore Dundee");
+});
+test("a journey's calls start after the stop it was opened from", () => {
+  const s = (id, t, n) => `<button data-atcocode="${id}" data-time="${t}"><div class="journey-list__button__stop"> ${n} </div></button>`, h = s("A", "15:00", "One") + s("B", "15:02", "Two &amp; a half") + s("A", "15:05", "One") + s("C", "15:09", "Three");
+  assert.deepEqual(parseCalls(h, "A", "15:05"), [["Three", "15:09"]]); assert.equal(parseCalls(h, "A", "15:00").length, 3); assert.deepEqual(parseCalls(h, "Z", "15:00"), []);
+});
+test("the list of stops is complete and in the right place", async () => {
+  const { readFile } = await import("node:fs/promises"), list = JSON.parse(await readFile(new URL("../public/stops.json", import.meta.url)));
+  for (const code of ["640", "649", "650"]) assert.ok(list.filter((s) => s[0].startsWith(code)).length > 700, code);
+  assert.equal(new Set(list.map((s) => s[0])).size, list.length); assert.ok(list.every((s) => s[1] && areaOf([s[4] / 1e5, s[5] / 1e5])));
 });

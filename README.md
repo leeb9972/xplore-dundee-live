@@ -10,7 +10,8 @@ To open it from other devices on your network, set the environment variable `HOS
 - **Xplore Dundee positions** come from the feed behind the maps on xploredundee.com, checked every 10 seconds while the page is open.
 - **Everyone else's positions** (Stagecoach, Ember, FlixBus and others) come from [bustimes.org](https://bustimes.org), a volunteer-run site, at most every 15 seconds. They include how early or late a bus is.
 - **Movement** between two reports is drawn along the published route. A bus therefore appears slightly behind its real position.
-- **Departures** (zoom in and click a stop) and **service updates** for Xplore are read from its site. Other stops use bustimes.org.
+- **Bus stops:** zoom in and click any stop for its board. Xplore's live times come from its own site, with the stops each bus calls at next. Other companies' come from bustimes.org, which also lists Xplore's buses, so those are matched by number and time and shown once. Stops are from NaPTAN: `tools/build-stops.mjs` rebuilds the list, `public/stops.json`.
+- **Service updates** for Xplore are read from its site.
 - Xplore's feed doesn't say whether a bus is early or late, so the map doesn't either.
 - Not every bus sends its position, so a missing bus may still be running.
 - Trains have no public GPS positions, so theirs are estimates (see below). Trains added at short notice are not shown. Rail replacement buses are on the station boards only. Freight and empty trains are on the national map only, and hidden until you tick them.
@@ -28,7 +29,7 @@ xploredundee.com may refuse requests from hosting companies: Render gets a 403. 
     docker compose up -d --build
     tailscale funnel --bg --https=8443 http://127.0.0.1:4174
 
-All visitors share one copy of the data, so the bus site is asked for positions at most every 8 seconds, and for at most 60 stop pages a minute.
+All visitors share one copy of the data, so the bus site is asked for positions at most every 8 seconds, and each site for at most 60 stop pages a minute.
 
 Base map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap.
 
@@ -47,4 +48,4 @@ Click a station for its departures and arrivals. Times and platforms are from th
 
 Unlike the bus feeds, the train feed stays connected when nobody is watching, because it only sends changes.
 
-Contains Network Rail data: contains public sector information licensed under the Open Government Licence v3.0. This project is not official and is not endorsed by Network Rail. The track (`railway.json`, `public/outline.json` and `public/railway-lines.json`) is © OpenStreetMap contributors, under the Open Database Licence. Station positions are from NaPTAN (Open Government Licence). To rebuild the national files, run `node tools/download-railway.mjs FOLDER`, then `node tools/build-railway.mjs FOLDER`.
+Contains Network Rail data: contains public sector information licensed under the Open Government Licence v3.0. This project is not official and is not endorsed by Network Rail. The track (`railway.json`, `public/outline.json` and `public/railway-lines.json`) is © OpenStreetMap contributors, under the Open Database Licence. Station and bus stop positions are from NaPTAN (Open Government Licence). To rebuild the national files, run `node tools/download-railway.mjs FOLDER`, then `node tools/build-railway.mjs FOLDER`.
